@@ -132,6 +132,16 @@
         </select>
         <span>days</span>
     </div>
+    <div class="form-group cwa-only">
+        <input type="checkbox" id="displayAlerts" name="displayAlerts" onclick="this.value=this.checked ? 'true' : 'false';">
+        <span>Weather Alerts</span>
+        <span title="CWA weather and typhoon warnings for the selected county (中央氣象署 only).">ⓘ</span>
+    </div>
+    <div class="form-group cwa-only">
+        <input type="checkbox" id="displayForecastText" name="displayForecastText" onclick="this.value=this.checked ? 'true' : 'false';">
+        <span>Forecast Summary</span>
+        <span title="CWA text forecast for the selected district (中央氣象署 only).">ⓘ</span>
+    </div>
 
     <div class="form-group", style="display: none;">
         <label disable for="weatherTimeZone" class="form-label">Time Zone:</label>
@@ -220,6 +230,11 @@
         const titleTimeZoneLabel = document.querySelector('label[for="weatherTimeZone"]');
         const selectForecastDays = document.getElementById('forecastDays');
         const apiKeyLabel = document.querySelector('.api-key-label');
+
+        // Alerts and forecast summary come from CWA only
+        document.querySelectorAll('.cwa-only').forEach(el => {
+            el.style.display = provider === 'CWA' ? '' : 'none';
+        });
 
         if (provider === 'OpenMeteo') {
             // Hide or disable "Location" radio option
@@ -365,6 +380,13 @@
             document.getElementById('moonPhase').checked = pluginSettings.moonPhase;
             document.getElementById('moonPhase').value = pluginSettings.moonPhase;
 
+            // On unless explicitly turned off (older saved instances don't have these keys)
+            ['displayAlerts', 'displayForecastText'].forEach(id => {
+                const on = pluginSettings[id] !== 'false';
+                document.getElementById(id).checked = on;
+                document.getElementById(id).value = on ? 'true' : 'false';
+            });
+
             document.getElementById('weatherTimeZone').value = pluginSettings.weatherTimeZone;
             
             selectedTitle = pluginSettings.titleSelection || 'location';
@@ -389,6 +411,10 @@
             document.getElementById('forecastDays').value = 7;
             document.getElementById('moonPhase').checked = false;
 			document.getElementById('moonPhase').value = "false";
+            document.getElementById('displayAlerts').checked = true;
+            document.getElementById('displayAlerts').value = "true";
+            document.getElementById('displayForecastText').checked = true;
+            document.getElementById('displayForecastText').value = "true";
             document.getElementById('weatherTimeZone').value = "locationTimeZone";
         }
 

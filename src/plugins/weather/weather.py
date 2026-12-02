@@ -12,6 +12,8 @@ import math
 import json
 import re
 
+from plugins.weather import cwa_parser
+
 logger = logging.getLogger(__name__)
         
 def get_moon_phase_name(phase_age: float) -> str:
@@ -886,37 +888,75 @@ class Weather(BasePlugin):
                     best_station = props
         return best_station
 
-    def get_cwa_dataset(self, api_key, dataset_id, location_name=None):
-        """Fetches dataset from CWA datastore API."""
+    def get_nearest_stations(self, lat, lon, count=8):
+        """Returns IDs of the nearest active stations (nearest first).
+
+        The nearest entry in station.geojson is often a rain gauge, agricultural or radar
+        station without temperature data, so several candidates are queried.
+        """
+        self.get_nearest_station(lat, lon)  # loads the station cache
+        candidates = []
+        for feat in self._stations_cache or []:
+            props = feat.get('properties', {})
+            if props.get('撤站日期') or '只有雷達' in (props.get('備註') or ''):
+                continue
+            coords = feat.get('geometry', {}).get('coordinates', [])
+            if len(coords) >= 2 and props.get('站號'):
+                d = (coords[1] - lat) ** 2 + (coords[0] - lon) ** 2
+                candidates.append((d, str(props['站號'])))
+        candidates.sort()
+        return [sid for _, sid in candidates[:count]]
+
+    def get_cwa_dataset(self, api_key, dataset_id, params=None, required=True):
+        """Fetches a dataset from the CWA datastore API.
+
+        Raises on failure when required, otherwise logs a warning and returns None.
+        """
         url = f"{CWA_BASE_URL}/{dataset_id}"
-        params = {
-            "Authorization": api_key,
-            "format": "JSON"
-        }
-        if location_name:
-            params["LocationName"] = location_name
-
-        response = requests.get(url, params=params, timeout=30)
-        if not 200 <= response.status_code < 300:
-            logger.error(f"Failed to retrieve CWA dataset {dataset_id}: {response.content}")
-            raise RuntimeError(f"Failed to retrieve CWA dataset {dataset_id}")
-        return response.json()
-
-    def get_cwa_station_observation(self, api_key, station_id=None):
-        """Fetches station observation data from CWA O-A0001-001."""
-        url = f"{CWA_BASE_URL}/O-A0001-001"
-        params = {
-            "Authorization": api_key,
-            "format": "JSON"
-        }
-        if station_id:
-            params["StationId"] = station_id
-
-        response = requests.get(url, params=params, timeout=30)
-        if not 200 <= response.status_code < 300:
-            logger.warning(f"Failed to retrieve CWA station observation: {response.content}")
+        query = {"Authorization": api_key, "format": "JSON"}
+        query.update({k: v for k, v in (params or {}).items() if v})
+        try:
+            response = requests.get(url, params=query, timeout=30)
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError(f"HTTP {response.status_code}: {response.text[:200]}")
+            return cwa_parser.check_success(response.json(), dataset_id)
+        except Exception as e:
+            if required:
+                logger.error(f"Failed to retrieve CWA dataset {dataset_id}: {e}")
+                raise RuntimeError(f"Failed to retrieve CWA dataset {dataset_id}") from e
+            logger.warning(f"Failed to retrieve CWA dataset {dataset_id}: {e}")
             return None
-        return response.json()
+
+    def get_cwa_observation(self, api_key, lat, lon):
+        """Current observation from the nearest station that reports temperature.
+
+        Queries both the automatic stations (O-A0001-001) and the manned synoptic
+        stations (O-A0003-001, which also report UV index and visibility).
+        """
+        station_ids = self.get_nearest_stations(lat, lon)
+        if not station_ids:
+            return None
+        params = {"StationId": ",".join(station_ids)}
+        synoptic = self.get_cwa_dataset(api_key, "O-A0003-001", params, required=False)
+        automatic = self.get_cwa_dataset(api_key, "O-A0001-001", params, required=False)
+        observations = cwa_parser.parse_observations(synoptic, automatic)
+        obs = cwa_parser.best_observation(observations, station_ids)
+        if obs:
+            logger.info(f"Using CWA station {obs['station_id']} {obs['station_name']} for current conditions")
+        else:
+            logger.warning(f"No CWA station with valid temperature among {station_ids}")
+        return obs
+
+    def get_cwa_warnings(self, api_key, county, now):
+        """Active weather/typhoon warnings for a county (W-C0033-001). Never raises."""
+        data = self.get_cwa_dataset(api_key, "W-C0033-001", {"locationName": county}, required=False)
+        if not data:
+            return []
+        try:
+            return cwa_parser.parse_warnings(data, county, now)
+        except Exception as e:
+            logger.warning(f"Failed to parse CWA warnings: {e}")
+            return []
 
     def get_cwa_or_moe_air_quality(self, moe_api, county, lat, lon):
         """Retrieves air quality data from MOENV or falls back to Open-Meteo."""
@@ -1002,374 +1042,283 @@ class Weather(BasePlugin):
         return icon
 
     def get_and_parse_cwa_data(self, cwa_api, moe_api, county, district, lat, long, units, tz, time_format, settings):
-        """Fetches CWA forecast & observation data and parses into template parameters."""
+        """Fetches CWA forecast, observation, warnings and AQI, and builds template parameters."""
         normalized_county = self.normalize_county_name(county)
-        dataset_info = CWA_COUNTY_DATASETS.get(normalized_county, CWA_COUNTY_DATASETS['臺北市'])
-
-        # 1. Fetch 3-day forecast (3-hour intervals)
-        forecast_3_day_data = self.get_cwa_dataset(cwa_api, dataset_info['3_day'], district)
-
-        # 2. Fetch 7-day forecast (daily intervals)
-        forecast_7_day_data = self.get_cwa_dataset(cwa_api, dataset_info['7_day'], district)
-
-        # 3. Fetch station observation
-        nearest_station = self.get_nearest_station(lat, long)
-        station_id = nearest_station.get('站號') if nearest_station else None
-        current_station_data = self.get_cwa_station_observation(cwa_api, station_id) if station_id else None
-
-        # 4. Fetch air quality
-        aqi_data = self.get_cwa_or_moe_air_quality(moe_api, normalized_county, lat, long)
-
-        # 5. Parse and assemble
+        dataset_info = CWA_COUNTY_DATASETS[normalized_county]
         now = datetime.now(tz)
 
-        # Helper to extract location dictionary
-        def extract_location(records):
-            locs = records.get("locations") or records.get("Locations") or []
-            if not locs:
-                return {}
-            loc_list = locs[0].get("location") or locs[0].get("Location") or []
-            if not loc_list:
-                return {}
-            if district:
-                for loc in loc_list:
-                    name = loc.get("locationName") or loc.get("LocationName") or ""
-                    if name == district or district in name or name in district:
-                        return loc
-            return loc_list[0]
+        # 1. Township forecasts: 3-day (hourly/3-hourly) is required, 1-week (12-hourly) optional
+        forecast_3d = self.get_cwa_dataset(cwa_api, dataset_info['3_day'], {"LocationName": district})
+        forecast_7d = self.get_cwa_dataset(cwa_api, dataset_info['7_day'], {"LocationName": district}, required=False)
 
-        loc_3d = extract_location(forecast_3_day_data.get("records", {}))
-        el_map_3d = {el.get("elementName"): el.get("time", []) for el in loc_3d.get("weatherElement", [])}
+        # 2. Current observation, warnings, air quality (all optional)
+        observation = self.get_cwa_observation(cwa_api, lat, long) or {}
+        warnings = self.get_cwa_warnings(cwa_api, normalized_county, now)
+        aqi_data = self.get_cwa_or_moe_air_quality(moe_api, normalized_county, lat, long)
 
-        loc_7d = extract_location(forecast_7_day_data.get("records", {}))
-        el_map_7d = {el.get("elementName"): el.get("time", []) for el in loc_7d.get("weatherElement", [])}
+        return self.parse_cwa_data(forecast_3d, forecast_7d, observation, warnings, aqi_data,
+                                   district, lat, long, units, tz, time_format, now)
 
-        station_elem = {}
-        stations = current_station_data.get("records", {}).get("Station", []) if current_station_data else []
-        if stations:
-            station_elem = stations[0].get("WeatherElement", {})
+    def parse_cwa_data(self, forecast_3d, forecast_7d, observation, warnings, aqi_data,
+                       district, lat, long, units, tz, time_format, now):
+        """Turns CWA responses into weather.html template parameters (no network access)."""
+        cp = cwa_parser
+        loc_3d = cp.find_location(forecast_3d, district)
+        loc_7d = cp.find_location(forecast_7d, district) if forecast_7d else {}
+        el_3d = cp.element_slots(loc_3d)
+        el_7d = cp.element_slots(loc_7d)
+        if not el_3d:
+            raise RuntimeError(f"CWA forecast has no data for district '{district}'")
 
-        # Sun times via Astral
-        loc_info = LocationInfo(latitude=lat, longitude=long)
-        try:
-            s = sun(loc_info.observer, date=now.date(), tzinfo=tz)
-            sunrise_dt = s['sunrise']
-            sunset_dt = s['sunset']
-        except Exception:
-            sunrise_dt = now.replace(hour=6, minute=0, second=0)
-            sunset_dt = now.replace(hour=18, minute=0, second=0)
+        temp_3d = cp.build_series(el_3d.get("溫度"), "溫度", tz)
+        at_3d = cp.build_series(el_3d.get("體感溫度"), "體感溫度", tz)
+        pop_3d = cp.build_series(el_3d.get("3小時降雨機率"), "3小時降雨機率", tz)
+        wx_3d = cp.build_series(el_3d.get("天氣現象"), "天氣現象", tz)
+        rh_3d = cp.build_series(el_3d.get("相對濕度"), "相對濕度", tz)
+        desc_3d = cp.build_series(el_3d.get("天氣預報綜合描述"), "天氣預報綜合描述", tz)
+        if not temp_3d:
+            raise RuntimeError("CWA forecast response has no temperature data")
 
-        is_day = 1 if sunrise_dt <= now < sunset_dt else 0
-
-        def safe_float(val, min_valid=-90):
-            if val is None:
-                return None
-            try:
-                f = float(val)
-                return None if f <= min_valid else f
-            except (ValueError, TypeError):
-                return None
+        def num_at(series, dt, min_valid=-90):
+            slot = cp.value_at(series, dt)
+            return cp.to_float(slot["value"], min_valid) if slot else None
 
         def convert_temp(celsius):
-            if celsius is None:
-                return 0
             if units == "imperial":
                 return round(celsius * 9 / 5 + 32)
-            elif units == "standard":
+            if units == "standard":
                 return round(celsius + 273.15)
             return round(celsius)
 
         def convert_speed(ms):
-            if ms is None:
-                return 0
-            if units == "imperial":
-                return round(ms * 2.23694, 1)
-            return round(ms, 1)
+            return round(ms * 2.23694, 1) if units == "imperial" else round(ms, 1)
 
-        def extract_wx(val_list):
-            text, code = "", ""
-            for item in val_list:
-                if not isinstance(item, dict):
-                    continue
-                if "weatherCode" in item:
-                    code = str(item["weatherCode"])
-                measures = item.get("measures", "")
-                val = item.get("value", "")
-                if "代碼" in measures or "code" in measures.lower():
-                    code = str(val)
-                elif "現象" in measures:
-                    text = str(val)
-                elif not text:
-                    text = str(val)
-            if not code and len(val_list) > 1 and str(val_list[1].get("value", "")).isdigit():
-                code = str(val_list[1]["value"])
-            return text, code
+        # Sun times via Astral
+        loc_info = LocationInfo(latitude=lat, longitude=long)
 
-        # Current temperature & condition
-        st_temp = safe_float(station_elem.get("AirTemperature"))
-        st_humidity = safe_float(station_elem.get("RelativeHumidity"))
-        st_pressure = safe_float(station_elem.get("AirPressure"))
-        st_wind_speed = safe_float(station_elem.get("WindSpeed"))
-        st_wind_deg = safe_float(station_elem.get("WindDirection"), min_valid=-1)
-        st_weather_text = station_elem.get("Weather", "")
+        def is_daytime(dt):
+            try:
+                s = sun(loc_info.observer, date=dt.date(), tzinfo=tz)
+                return 1 if s['sunrise'] <= dt < s['sunset'] else 0
+            except Exception:
+                return 1 if 6 <= dt.hour < 18 else 0
 
-        fc_temp_slot = el_map_3d.get("溫度", [{}])[0].get("elementValue", [{}])[0].get("value") if el_map_3d.get("溫度") else None
-        fc_temp = safe_float(fc_temp_slot)
+        try:
+            s = sun(loc_info.observer, date=now.date(), tzinfo=tz)
+            sunrise_dt, sunset_dt = s['sunrise'], s['sunset']
+        except Exception:
+            sunrise_dt = now.replace(hour=6, minute=0, second=0)
+            sunset_dt = now.replace(hour=18, minute=0, second=0)
 
-        fc_at_slot = el_map_3d.get("體感溫度", [{}])[0].get("elementValue", [{}])[0].get("value") if el_map_3d.get("體感溫度") else None
-        fc_at = safe_float(fc_at_slot)
+        # --- Current conditions: station observation first, forecast as fallback ---
+        current_celsius = observation.get("temperature")
+        if current_celsius is None:
+            current_celsius = num_at(temp_3d, now)
+        feels_like_celsius = num_at(at_3d, now)
+        if feels_like_celsius is None:
+            feels_like_celsius = current_celsius
 
-        fc_wx_list = el_map_3d.get("天氣現象", [{}])[0].get("elementValue", []) if el_map_3d.get("天氣現象") else []
-        fc_wx_text, fc_wx_code = extract_wx(fc_wx_list)
+        wx_now = cp.value_at(wx_3d, now)
+        current_icon = self.map_cwa_weather_code_to_icon(
+            wx_now["code"] if wx_now else "",
+            observation.get("weather") or (wx_now["value"] if wx_now else ""),
+            is_daytime(now),
+        )
 
-        current_celsius = st_temp if st_temp is not None else (fc_temp if fc_temp is not None else 25.0)
-        current_temp_val = convert_temp(current_celsius)
+        desc_now = cp.value_at(desc_3d, now)
+        forecast_summary = str(desc_now["value"]).strip() if desc_now and desc_now["value"] else ""
 
-        feels_like_celsius = fc_at if fc_at is not None else current_celsius
-        feels_like_val = convert_temp(feels_like_celsius)
+        # --- Daily forecast ---
+        daily = {}
 
-        current_icon = self.map_cwa_weather_code_to_icon(fc_wx_code, st_weather_text or fc_wx_text, is_day)
+        def day_entry(d):
+            return daily.setdefault(d, {})
 
-        # 6. Daily forecast
-        daily_groups = {}
-        for t_item in el_map_7d.get("最高溫度", []):
-            st_str = t_item.get("startTime", "")
-            if not st_str: continue
-            d_val = datetime.fromisoformat(st_str).astimezone(tz).date()
-            v = safe_float(t_item.get("elementValue", [{}])[0].get("value"))
+        for s in cp.build_series(el_7d.get("最高溫度"), "最高溫度", tz):
+            v = cp.to_float(s["value"])
             if v is not None:
-                if d_val not in daily_groups: daily_groups[d_val] = {}
-                daily_groups[d_val]["high"] = max(daily_groups[d_val].get("high", -999), v)
-
-        for t_item in el_map_7d.get("最低溫度", []):
-            st_str = t_item.get("startTime", "")
-            if not st_str: continue
-            d_val = datetime.fromisoformat(st_str).astimezone(tz).date()
-            v = safe_float(t_item.get("elementValue", [{}])[0].get("value"))
+                e = day_entry(s["start"].date())
+                e["high"] = max(e.get("high", v), v)
+        for s in cp.build_series(el_7d.get("最低溫度"), "最低溫度", tz):
+            v = cp.to_float(s["value"])
             if v is not None:
-                if d_val not in daily_groups: daily_groups[d_val] = {}
-                daily_groups[d_val]["low"] = min(daily_groups[d_val].get("low", 999), v)
+                e = day_entry(s["start"].date())
+                e["low"] = min(e.get("low", v), v)
+        for s in cp.build_series(el_7d.get("天氣現象"), "天氣現象", tz):
+            e = day_entry(s["start"].date())
+            # prefer the daytime (06-18) slot for the day's icon
+            if 6 <= s["start"].hour < 18 or "icon" not in e:
+                e["icon"] = self.map_cwa_weather_code_to_icon(s["code"], s["value"] or "", is_day=1)
 
-        for t_item in el_map_7d.get("天氣現象", []):
-            st_str = t_item.get("startTime", "")
-            if not st_str: continue
-            dt_val = datetime.fromisoformat(st_str).astimezone(tz)
-            d_val = dt_val.date()
-            txt, code = extract_wx(t_item.get("elementValue", []))
-            if d_val not in daily_groups: daily_groups[d_val] = {}
-            if 6 <= dt_val.hour < 18 or "icon" not in daily_groups[d_val]:
-                daily_groups[d_val]["icon"] = self.map_cwa_weather_code_to_icon(code, txt, is_day=1)
+        # Fill gaps (e.g. today's daytime slot already passed) from the 3-day hourly data
+        for s in temp_3d:
+            v = cp.to_float(s["value"])
+            if v is None:
+                continue
+            e = day_entry(s["start"].date())
+            e.setdefault("_temps", []).append(v)
+        icons_3d = {}  # date -> (is_daytime_slot, icon); a daytime slot beats a night one
+        for s in wx_3d:
+            d, daytime = s["start"].date(), 6 <= s["start"].hour < 18
+            if d not in icons_3d or (daytime and not icons_3d[d][0]):
+                icons_3d[d] = (daytime, self.map_cwa_weather_code_to_icon(s["code"], s["value"] or "", is_day=1))
+        for d, (_, icon) in icons_3d.items():
+            day_entry(d).setdefault("icon", icon)  # the 1-week icon wins when present
 
-        today_uvi = "N/A"
-        for t_item in el_map_7d.get("紫外線指數", []):
-            st_str = t_item.get("startTime", "")
-            if not st_str: continue
-            dt_val = datetime.fromisoformat(st_str).astimezone(tz)
-            if dt_val.date() == now.date():
-                today_uvi = t_item.get("elementValue", [{}])[0].get("value", "N/A")
+        # Make sure today reflects the current reading too
+        if current_celsius is not None:
+            day_entry(now.date()).setdefault("_temps", []).append(current_celsius)
+
+        today_uvi = None
+        for s in cp.build_series(el_7d.get("紫外線指數"), "紫外線指數", tz):
+            if s["start"].date() == now.date():
+                today_uvi = cp.to_float(s["value"], min_valid=-1)
                 break
+        if today_uvi is None:
+            today_uvi = observation.get("uv_index")
 
         forecast_list = []
-        sorted_dates = sorted(daily_groups.keys())
-        if not sorted_dates:
-            sorted_dates = [now.date() + timedelta(days=i) for i in range(8)]
-
-        for d_val in sorted_dates:
-            g = daily_groups.get(d_val, {})
-            d_high = convert_temp(g.get("high", current_celsius + 3))
-            d_low = convert_temp(g.get("low", current_celsius - 3))
-            d_icon = g.get("icon", "01d")
-
+        for d in sorted(k for k in daily if k >= now.date()):
+            e = daily[d]
+            temps = e.get("_temps", [])
+            high = e.get("high", max(temps) if temps else None)
+            low = e.get("low", min(temps) if temps else None)
+            if high is None or low is None:
+                continue
             try:
-                phase_age = moon.phase(d_val)
+                phase_age = moon.phase(d)
                 phase_name = get_moon_phase_name(phase_age)
                 LUNAR_CYCLE = 29.530588853
                 illum_pct = (1 - math.cos(2 * math.pi * (phase_age / LUNAR_CYCLE))) / 2 * 100
             except Exception:
-                phase_name = "newmoon"
-                illum_pct = 0
-
+                phase_name, illum_pct = "newmoon", 0
             forecast_list.append({
-                "day": d_val.strftime("%a"),
-                "high": int(d_high),
-                "low": int(d_low),
-                "icon": self.get_plugin_dir(f"icons/{d_icon}.png"),
+                "day": d.strftime("%a"),
+                "high": int(convert_temp(high)),
+                "low": int(convert_temp(low)),
+                "icon": self.get_plugin_dir(f"icons/{e.get('icon', '01d')}.png"),
                 "moon_phase_pct": f"{illum_pct:.0f}",
                 "moon_phase_icon": self.get_moon_phase_icon_path(phase_name, lat)
             })
+        if not forecast_list:
+            raise RuntimeError("CWA forecast response has no usable daily data")
 
-        while len(forecast_list) < 8:
-            last_d = now.date() + timedelta(days=len(forecast_list))
-            forecast_list.append({
-                "day": last_d.strftime("%a"),
-                "high": int(current_temp_val + 2),
-                "low": int(current_temp_val - 2),
-                "icon": self.get_plugin_dir("icons/01d.png"),
-                "moon_phase_pct": "50",
-                "moon_phase_icon": self.get_moon_phase_icon_path("fullmoon", lat)
-            })
+        if current_celsius is None:
+            current_celsius = (daily[now.date()].get("high", 0) + daily[now.date()].get("low", 0)) / 2 \
+                if now.date() in daily else 0
+        if feels_like_celsius is None:
+            feels_like_celsius = current_celsius
 
-        # 7. Hourly forecast (24 hours)
-        raw_hourly = []
-        temp_slots = el_map_3d.get("溫度", [])
-        pop_slots = el_map_3d.get("3小時降雨機率", [])
-        wx_slots = el_map_3d.get("天氣現象", [])
-
-        for i, t_slot in enumerate(temp_slots):
-            dt_str = t_slot.get("dataTime") or t_slot.get("startTime")
-            if not dt_str: continue
-            dt_pt = datetime.fromisoformat(dt_str).astimezone(tz)
-            t_c = safe_float(t_slot.get("elementValue", [{}])[0].get("value"))
-
-            pop_val = 0.0
-            if i < len(pop_slots):
-                pop_s = pop_slots[i].get("elementValue", [{}])[0].get("value")
-                try:
-                    pop_val = float(pop_s) / 100.0
-                except (ValueError, TypeError):
-                    pop_val = 0.0
-
-            txt, code = "", ""
-            if i < len(wx_slots):
-                txt, code = extract_wx(wx_slots[i].get("elementValue", []))
-
-            raw_hourly.append({
-                "dt": dt_pt,
-                "celsius": t_c if t_c is not None else current_celsius,
-                "pop": pop_val,
-                "wx_code": code,
-                "wx_text": txt
-            })
-
+        # --- Hourly forecast (next 24 hours) ---
         hourly_forecast = []
         start_hour = now.replace(minute=0, second=0, microsecond=0)
-        for h_offset in range(24):
-            target_dt = start_hour + timedelta(hours=h_offset)
-            best_pt = None
-            min_diff = timedelta(days=999)
-            for pt in raw_hourly:
-                diff = abs(pt["dt"] - target_dt)
-                if diff < min_diff:
-                    min_diff = diff
-                    best_pt = pt
-
-            if best_pt:
-                pt_celsius = best_pt["celsius"]
-                pt_pop = best_pt["pop"]
-                pt_code = best_pt["wx_code"]
-                pt_txt = best_pt["wx_text"]
-            else:
-                pt_celsius = current_celsius
-                pt_pop = 0.0
-                pt_code = ""
-                pt_txt = ""
-
-            try:
-                pt_s = sun(loc_info.observer, date=target_dt.date(), tzinfo=tz)
-                pt_is_day = 1 if pt_s['sunrise'] <= target_dt < pt_s['sunset'] else 0
-            except Exception:
-                pt_is_day = 1 if 6 <= target_dt.hour < 18 else 0
-
-            icon_name = self.map_cwa_weather_code_to_icon(pt_code, pt_txt, pt_is_day)
-            temp_out = convert_temp(pt_celsius)
-
+        for h in range(24):
+            t = start_hour + timedelta(hours=h)
+            t_c = num_at(temp_3d, t)
+            pop = num_at(pop_3d, t, min_valid=-1)
+            wx = cp.value_at(wx_3d, t)
+            icon_name = self.map_cwa_weather_code_to_icon(
+                wx["code"] if wx else "", wx["value"] if wx else "", is_daytime(t))
             hourly_forecast.append({
-                "time": self.format_time(target_dt, time_format, hour_only=True),
-                "temperature": int(temp_out),
-                "precipitation": pt_pop,
-                "rain": 0.0,
+                "time": self.format_time(t, time_format, hour_only=True),
+                "temperature": int(convert_temp(t_c if t_c is not None else current_celsius)),
+                "precipitation": (pop or 0.0) / 100.0,
+                "rain": 0.0,  # CWA township forecasts give probability, not amount
                 "icon": self.get_plugin_dir(f"icons/{icon_name}.png")
             })
 
-        # 8. Data Points
-        data_points = []
+        # --- Data points (metrics missing from CWA are omitted rather than faked) ---
+        data_points = [
+            {
+                "label": "Sunrise",
+                "measurement": self.format_time(sunrise_dt, time_format, include_am_pm=False),
+                "unit": "" if time_format == "24h" else sunrise_dt.strftime('%p'),
+                "icon": self.get_plugin_dir('icons/sunrise.png')
+            },
+            {
+                "label": "Sunset",
+                "measurement": self.format_time(sunset_dt, time_format, include_am_pm=False),
+                "unit": "" if time_format == "24h" else sunset_dt.strftime('%p'),
+                "icon": self.get_plugin_dir('icons/sunset.png')
+            },
+        ]
 
-        data_points.append({
-            "label": "Sunrise",
-            "measurement": self.format_time(sunrise_dt, time_format, include_am_pm=False),
-            "unit": "" if time_format == "24h" else sunrise_dt.strftime('%p'),
-            "icon": self.get_plugin_dir('icons/sunrise.png')
-        })
+        if observation.get("wind_speed") is not None:
+            data_points.append({
+                "label": "Wind",
+                "measurement": convert_speed(observation["wind_speed"]),
+                "unit": UNITS[units]["speed"],
+                "icon": self.get_plugin_dir('icons/wind.png'),
+                "arrow": self.get_wind_arrow(observation.get("wind_direction") or 0)
+            })
 
-        data_points.append({
-            "label": "Sunset",
-            "measurement": self.format_time(sunset_dt, time_format, include_am_pm=False),
-            "unit": "" if time_format == "24h" else sunset_dt.strftime('%p'),
-            "icon": self.get_plugin_dir('icons/sunset.png')
-        })
+        humidity = observation.get("humidity")
+        if humidity is None:
+            humidity = num_at(rh_3d, now, min_valid=-1)
+        if humidity is not None:
+            data_points.append({
+                "label": "Humidity",
+                "measurement": int(humidity),
+                "unit": "%",
+                "icon": self.get_plugin_dir('icons/humidity.png')
+            })
 
-        wind_spd = convert_speed(st_wind_speed if st_wind_speed is not None else 1.5)
-        wind_arrow = self.get_wind_arrow(st_wind_deg if st_wind_deg is not None else 0)
-        data_points.append({
-            "label": "Wind",
-            "measurement": wind_spd,
-            "unit": UNITS[units]["speed"],
-            "icon": self.get_plugin_dir('icons/wind.png'),
-            "arrow": wind_arrow
-        })
+        if observation.get("pressure") is not None:
+            data_points.append({
+                "label": "Pressure",
+                "measurement": round(observation["pressure"]),
+                "unit": "hPa",
+                "icon": self.get_plugin_dir('icons/pressure.png')
+            })
 
-        hum_val = int(st_humidity) if st_humidity is not None else 70
-        data_points.append({
-            "label": "Humidity",
-            "measurement": hum_val,
-            "unit": "%",
-            "icon": self.get_plugin_dir('icons/humidity.png')
-        })
+        if today_uvi is not None:
+            data_points.append({
+                "label": "UV Index",
+                "measurement": int(today_uvi),
+                "unit": "",
+                "icon": self.get_plugin_dir('icons/uvi.png')
+            })
 
-        press_val = round(st_pressure) if st_pressure is not None else 1013
-        data_points.append({
-            "label": "Pressure",
-            "measurement": press_val,
-            "unit": "hPa",
-            "icon": self.get_plugin_dir('icons/pressure.png')
-        })
+        if observation.get("visibility"):
+            data_points.append({
+                "label": "Visibility",
+                "measurement": observation["visibility"],
+                "unit": "km",
+                "icon": self.get_plugin_dir('icons/visibility.png')
+            })
 
-        data_points.append({
-            "label": "UV Index",
-            "measurement": today_uvi,
-            "unit": "",
-            "icon": self.get_plugin_dir('icons/uvi.png')
-        })
-
-        vis_val = 10.0 if units != "imperial" else 6.2
-        data_points.append({
-            "label": "Visibility",
-            "measurement": f"≥{vis_val:.1f}",
-            "unit": UNITS[units]["distance"],
-            "icon": self.get_plugin_dir('icons/visibility.png')
-        })
-
-        aqi_val = 35
-        aqi_scale = "Good"
+        aqi_val, aqi_scale = None, ""
         if isinstance(aqi_data, dict):
+            scales = ["Good", "Fair", "Moderate", "Poor", "Very Poor", "Ext Poor"]
             if "aqi" in aqi_data:
                 aqi_val = aqi_data["aqi"]
-                aqi_scale = aqi_data.get("status") or ["Good", "Fair", "Moderate", "Poor", "Very Poor", "Ext Poor"][min(int(aqi_val) // 20, 5)]
+                aqi_scale = aqi_data.get("status") or scales[min(int(aqi_val) // 20, 5)]
             elif "hourly" in aqi_data:
-                aqi_list = aqi_data.get("hourly", {}).get("european_aqi", [])
+                aqi_list = [v for v in aqi_data.get("hourly", {}).get("european_aqi", []) if v is not None]
                 if aqi_list:
                     aqi_val = round(aqi_list[0], 1)
-                    scales = ["Good", "Fair", "Moderate", "Poor", "Very Poor", "Ext Poor"]
                     aqi_scale = scales[min(int(aqi_val) // 20, 5)]
-
-        data_points.append({
-            "label": "Air Quality",
-            "measurement": aqi_val,
-            "unit": aqi_scale,
-            "icon": self.get_plugin_dir('icons/aqi.png')
-        })
+        if aqi_val is not None:
+            data_points.append({
+                "label": "Air Quality",
+                "measurement": aqi_val,
+                "unit": aqi_scale,
+                "icon": self.get_plugin_dir('icons/aqi.png')
+            })
 
         return {
             "current_date": now.strftime("%A, %B %d"),
             "current_day_icon": self.get_plugin_dir(f"icons/{current_icon}.png"),
-            "current_temperature": str(round(current_temp_val)),
-            "feels_like": str(round(feels_like_val)),
+            "current_temperature": str(round(convert_temp(current_celsius))),
+            "feels_like": str(round(convert_temp(feels_like_celsius))),
             "temperature_unit": UNITS[units]["temperature"],
             "units": units,
             "time_format": time_format,
             "forecast": forecast_list,
             "data_points": data_points,
-            "hourly_forecast": hourly_forecast
+            "hourly_forecast": hourly_forecast,
+            "weather_alerts": warnings,
+            "forecast_summary": forecast_summary,
         }
 
     def format_time(self, dt, time_format, hour_only=False, include_am_pm=True):

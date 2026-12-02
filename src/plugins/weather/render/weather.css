@@ -330,3 +330,47 @@
     font-family: "Dogica";
   }
 }
+
+/* ---- CWA warnings banner & forecast summary ---- */
+.weather-alerts {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4dvh 2.5dvw;
+  padding: 0.6dvh 1.5dvw;
+  border-radius: 0.8dvh;
+  background-color: #000;
+  color: #fff;
+  font-size: min(3dvh, 2.6vw);
+  font-weight: bold;
+  text-align: center;
+}
+
+.alert-until {
+  margin-left: 0.6dvw;
+  font-size: 0.85em;
+  font-weight: normal;
+}
+
+.forecast-summary {
+  width: 100%;
+  font-size: min(2.6dvh, 2.3vw);
+  line-height: 1.3;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Make room for the extra rows */
+.weather-dashboard.compact .header {
+  height: 12dvh;
+}
+
+.weather-dashboard.compact .chart-container {
+  height: 18dvh;
+}
