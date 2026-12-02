@@ -4,7 +4,9 @@
 <div id="units-container" data-units="{{ units }}"></div>
 
 
-<div class="weather-dashboard">
+{% set show_alerts = weather_alerts and plugin_settings.displayAlerts != "false" %}
+{% set show_summary = forecast_summary and plugin_settings.displayForecastText != "false" %}
+<div class="weather-dashboard{% if show_alerts or show_summary %} compact{% endif %}">
   {% if plugin_settings.displayRefreshTime == "true" %}
   <div class="last-refresh">Last refresh: {{ last_refresh_time }}</div>
   {% endif %}
@@ -13,6 +15,16 @@
     <div class="title">{{ title }}</div>
     <div class="current-date">{{ current_date }}</div>
   </div>
+
+  <!-- CWA weather / typhoon warnings -->
+  {% if show_alerts %}
+  <div class="weather-alerts">
+    <span class="alert-icon">⚠</span>
+    {% for alert in weather_alerts %}
+      <span class="alert-item">{{ alert.label }}{% if alert.until %}<span class="alert-until">至 {{ alert.until }}</span>{% endif %}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   <div class="today-container">
     <!-- Current Weather Row -->
@@ -48,6 +60,11 @@
     </div>
     {% endif %}
   </div>
+
+  <!-- CWA forecast summary (天氣預報綜合描述) -->
+  {% if show_summary %}
+  <div class="forecast-summary">{{ forecast_summary }}</div>
+  {% endif %}
 
   <!-- Hourly Temperature Graph -->
   {% if plugin_settings.displayGraph and plugin_settings.displayGraph == "true" %}
