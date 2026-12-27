@@ -1,0 +1,118 @@
+/* Taipei bus arrival board. Solid strokes only (no grey/opacity) so it stays crisp on e-ink. */
+.bus-board {
+  --cjk: "Jost", "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Heiti TC", "Microsoft JhengHei", sans-serif;
+  /* height available to one row: whole page minus header, split evenly */
+  --row-h: calc((100vh - 16vh) / var(--rows));
+  font-family: var(--cjk);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.bus-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2vw;
+  height: 11vh;
+  padding: 0 1vw 1vh;
+  border-bottom: max(3px, 0.6vh) solid;
+  flex-shrink: 0;
+}
+
+.bus-title {
+  font-size: min(7.5vh, 6vw);
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.bus-updated {
+  font-size: min(3.8vh, 3.2vw);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bus-rows {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-top: 1vh;
+}
+
+.bus-row {
+  display: flex;
+  align-items: center;
+  gap: 2.5vw;
+  flex: 1;
+  min-height: 0;
+  max-height: 22vh;
+  padding: 0 1vw;
+  border-bottom: max(1px, 0.25vh) solid;
+}
+.bus-row:last-child { border-bottom: none; }
+
+.bus-route {
+  flex: 0 0 auto;
+  min-width: 18vw;
+  max-width: 30vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--row-h) * 0.72);
+  max-height: 16vh;
+  padding: 0 1.2vw;
+  border: max(2px, 0.5vh) solid;
+  border-radius: 1.2vh;
+  font-size: min(calc(var(--row-h) * 0.48), 11vh, 6.5vw);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.bus-info {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.bus-dest, .bus-stop {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bus-dest { font-size: min(calc(var(--row-h) * 0.36), 7.5vh, 5vw); }
+.bus-stop { font-size: min(calc(var(--row-h) * 0.24), 5vh, 3.4vw); }
+
+.bus-eta {
+  flex: 0 0 auto;
+  text-align: right;
+  font-size: min(calc(var(--row-h) * 0.5), 12vh, 7vw);
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* Bus at the stop or about to arrive: boxed so it stands out at a glance */
+.state-arriving .bus-eta span,
+.state-approaching .bus-eta span {
+  display: inline-block;
+  padding: 0.6vh 1vw;
+  border: max(2px, 0.5vh) solid;
+  border-radius: 1vh;
+}
+.state-arriving .bus-eta span { border-style: double; border-width: max(4px, 0.9vh); }
+
+/* Not running / last bus gone: smaller, not bold */
+.state-inactive .bus-eta,
+.state-unknown .bus-eta {
+  font-size: min(calc(var(--row-h) * 0.32), 7vh, 4.5vw);
+  font-weight: 400;
+}

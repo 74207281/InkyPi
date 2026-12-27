@@ -447,6 +447,8 @@
         [/^Error parsing \.env file: ([\s\S]*)$/, (m) => `解析 .env 檔案時發生錯誤：${m[1]}`],
         [/^File not found: (.+)$/, (m) => `找不到檔案：${m[1]}`],
         [/^Plugin directory not found: (.+)$/, (m) => `找不到外掛目錄：${m[1]}`],
+        [/^An error occurred: Failed to render the image\. Make sure a Chromium-based browser \(Chromium or Google Chrome\) is installed; see the log for details\.$/,
+            () => '發生錯誤：無法產生圖片。請確認已安裝 Chromium 系列瀏覽器（Chromium 或 Google Chrome），詳情請查看記錄檔。'],
         [/^An error occurred: ([\s\S]*)$/, (m) => `發生錯誤：${m[1]}`],
 
         // "<Plugin name> icon" alt text

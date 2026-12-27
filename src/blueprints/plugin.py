@@ -63,6 +63,30 @@ def plugin_page(plugin_id):
     else:
         return "Plugin not found", 404
 
+@plugin_bp.route('/plugin/<plugin_id>/api/<action>')
+def plugin_api(plugin_id, action):
+    """Read-only lookups for a plugin's settings page.
+
+    Plugins opt in by defining handle_api(action, args) -> JSON-serialisable dict;
+    it may raise ValueError (bad request) or RuntimeError (user-facing failure).
+    """
+    device_config = current_app.config['DEVICE_CONFIG']
+    plugin_config = device_config.get_plugin(plugin_id)
+    if not plugin_config:
+        return jsonify({"error": f"Plugin '{plugin_id}' not found"}), 404
+    plugin = get_plugin_instance(plugin_config)
+    if not hasattr(plugin, "handle_api"):
+        return jsonify({"error": "Not supported"}), 404
+    try:
+        return jsonify(plugin.handle_api(action, request.args))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 502
+    except Exception as e:
+        logger.exception(f"Error in plugin API {plugin_id}/{action}: {e}")
+        return jsonify({"error": f"An error occurred: {str(e)}"}), 500
+
 @plugin_bp.route('/images/<plugin_id>/<path:filename>')
 def image(plugin_id, filename):
     # Resolve plugins directory dynamically

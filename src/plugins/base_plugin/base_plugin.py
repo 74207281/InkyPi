@@ -101,4 +101,8 @@ class BasePlugin:
         template = self.env.get_template(html_file)
         rendered_html = template.render(template_params)
 
-        return take_screenshot_html(rendered_html, dimensions)
+        image = take_screenshot_html(rendered_html, dimensions)
+        if image is None:
+            raise RuntimeError("Failed to render the image. Make sure a Chromium-based browser "
+                               "(Chromium or Google Chrome) is installed; see the log for details.")
+        return image

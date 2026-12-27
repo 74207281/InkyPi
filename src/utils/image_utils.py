@@ -106,14 +106,33 @@ def take_screenshot_html(html_str, dimensions, timeout_ms=None):
 
     return image
 
+# Chromium-based browsers installed as macOS app bundles are not on PATH
+# (a shell alias such as `chrome` is invisible to subprocess).
+MACOS_BROWSER_PATHS = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+]
+
+
 def _find_chromium_binary():
-    """Find the first available Chromium-based binary in system PATH."""
-    candidates = ["chromium-headless-shell", "chromium", "chrome"]
+    """Find a Chromium-based browser: $CHROMIUM_PATH, then PATH, then macOS app bundles."""
+    override = os.environ.get("CHROMIUM_PATH")
+    if override and os.access(override, os.X_OK):
+        return override
+    candidates = ["chromium-headless-shell", "chromium", "chromium-browser", "chrome", "google-chrome"]
     for candidate in candidates:
         path = shutil.which(candidate)
         if path:
             logger.debug(f"Found browser binary: {candidate} at {path}")
-            return candidate
+            return path
+    for path in MACOS_BROWSER_PATHS:
+        for root in ("", os.path.expanduser("~")):
+            full = root + path
+            if os.access(full, os.X_OK):
+                logger.debug(f"Found browser binary at {full}")
+                return full
     return None
 
 

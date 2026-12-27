@@ -1,0 +1,349 @@
+<style>
+    .tb-section { border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: var(--bg-secondary); }
+    .tb-section-title { font-weight: bold; margin-bottom: 8px; }
+    .tb-hint { font-size: 0.85em; color: var(--text-secondary); margin: 4px 0 8px; }
+    .tb-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tb-tab { flex: 1; padding: 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--button-bg); color: var(--text-primary); cursor: pointer; }
+    .tb-tab.active { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; font-weight: bold; }
+    .tb-search { display: flex; gap: 6px; align-items: center; }
+    .tb-search .form-input { flex: 1; margin: 0; }
+    .tb-results { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 220px; overflow-y: auto; }
+    .tb-chip { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--button-bg); color: var(--text-primary); cursor: pointer; text-align: left; }
+    .tb-chip:hover, .tb-chip.active { border-color: var(--accent-primary); }
+    .tb-chip.active { background: var(--input-focus); font-weight: bold; }
+    .tb-chip small { display: block; color: var(--text-secondary); font-weight: normal; }
+    .tb-picker { margin-top: 10px; }
+    .tb-picker .form-input { margin-bottom: 8px; }
+    .tb-location { border-top: 1px solid var(--border-color); padding: 8px 0; width: 100%; }
+    .tb-location-name { font-weight: bold; }
+    .tb-location-addr { font-size: 0.85em; color: var(--text-secondary); }
+    .tb-location-routes { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0; }
+    .tb-location-routes label { display: flex; align-items: center; gap: 4px; cursor: pointer; font-weight: normal; }
+    .tb-status { font-size: 0.9em; color: var(--text-secondary); margin-top: 6px; min-height: 1.2em; }
+    .tb-status.error { color: var(--failure-color); }
+    .tb-list { list-style: none; padding: 0; margin: 0; }
+    .tb-item { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border-color); }
+    .tb-item:last-child { border-bottom: none; }
+    .tb-badge { min-width: 3.2em; padding: 4px 8px; border: 2px solid var(--text-primary); border-radius: 6px; font-weight: bold; text-align: center; white-space: nowrap; }
+    .tb-item-info { flex: 1; min-width: 0; }
+    .tb-item-dest { font-weight: bold; }
+    .tb-item-stop { font-size: 0.85em; color: var(--text-secondary); }
+    .tb-eta { font-weight: bold; white-space: nowrap; min-width: 4.5em; text-align: right; }
+    .tb-eta.live { color: var(--accent-hover); }
+    .tb-icon-btn { border: 1px solid var(--border-color); background: var(--button-bg); color: var(--text-primary); border-radius: 4px; width: 28px; height: 28px; cursor: pointer; padding: 0; }
+    .tb-icon-btn:hover { background: var(--button-hover); }
+    .tb-icon-btn.remove { color: var(--remove-btn-color); }
+    .tb-icon-btn:disabled { opacity: 0.35; cursor: default; }
+    .tb-empty { color: var(--text-secondary); font-style: italic; padding: 8px 4px; }
+    .tb-list-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px; }
+</style>
+
+<input type="hidden" id="tbEntries" name="entries" value="[]">
+
+<div class="form-group">
+    <label for="tbTitle" class="form-label">Title:</label>
+    <input type="text" id="tbTitle" name="title" class="form-input" placeholder="Leave blank to use the stop name">
+</div>
+
+<div class="form-group">
+    <label for="tbSortBy" class="form-label">Order:</label>
+    <select id="tbSortBy" name="sortBy" class="form-input">
+        <option value="eta">Soonest arrival first</option>
+        <option value="list">Same as my list</option>
+    </select>
+</div>
+
+<!-- Watched buses -->
+<div class="tb-section">
+    <div class="tb-section-title">Buses on the display</div>
+    <ul id="tbList" class="tb-list"></ul>
+    <div class="tb-list-footer">
+        <span id="tbEtaTime" class="tb-hint"></span>
+        <button type="button" id="tbRefreshEta" class="action-button compact">Check arrival times</button>
+    </div>
+    <div class="tb-hint">Up to 12 buses are shown. Fewer buses means larger text on the display.</div>
+</div>
+
+<!-- Add buses -->
+<div class="tb-section">
+    <div class="tb-section-title">Add a bus</div>
+    <div class="tb-tabs">
+        <button type="button" class="tb-tab active" data-tab="route">By route</button>
+        <button type="button" class="tb-tab" data-tab="stop">By stop</button>
+    </div>
+
+    <div id="tbTabRoute">
+        <div class="tb-search">
+            <input type="text" id="tbRouteQuery" class="form-input" placeholder="Route number, e.g. 307, 紅30, 忠孝幹線">
+            <button type="button" id="tbRouteSearch" class="action-button compact">Search</button>
+        </div>
+        <div id="tbRouteResults" class="tb-results"></div>
+        <div id="tbRoutePicker" class="tb-picker" style="display:none">
+            <label for="tbDirection" class="form-label">Direction:</label>
+            <select id="tbDirection" class="form-input"></select>
+            <label for="tbStop" class="form-label">Stop:</label>
+            <select id="tbStop" class="form-input"></select>
+            <button type="button" id="tbAddRoute" class="action-button compact">Add</button>
+        </div>
+    </div>
+
+    <div id="tbTabStop" style="display:none">
+        <div class="tb-search">
+            <input type="text" id="tbStopQuery" class="form-input" placeholder="Stop name, e.g. 捷運公館站">
+            <button type="button" id="tbStopSearch" class="action-button compact">Search</button>
+        </div>
+        <div id="tbStopResults" class="tb-results"></div>
+    </div>
+
+    <div id="tbStatus" class="tb-status"></div>
+    <div class="tb-hint">Data: Taipei City bus open data (臺北市公車動態資訊). No API key required.</div>
+</div>
+
+<script>
+(function () {
+    const API = "{{ url_for('plugin.plugin_page', plugin_id=plugin.id) }}/api/";
+    const MAX_ENTRIES = 12;
+    let entries = [];
+    let etaByKey = {};
+    let routeDirections = [];
+    let selectedRoute = null;
+
+    const $ = (id) => document.getElementById(id);
+    const keyOf = (e) => `${e.routeId}:${e.stopId}`;
+
+    function el(tag, attrs = {}, children = []) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === 'text') node.textContent = v;
+            else if (k === 'class') node.className = v;
+            else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+            else node.setAttribute(k, v);
+        }
+        children.forEach(c => c && node.appendChild(c));
+        return node;
+    }
+
+    function setStatus(msg, isError = false) {
+        const s = $('tbStatus');
+        s.textContent = msg || '';
+        s.classList.toggle('error', isError);
+    }
+
+    async function api(action, params) {
+        const res = await fetch(API + action + '?' + new URLSearchParams(params));
+        let data = {};
+        try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data;
+    }
+
+    // ---------------- watched list ----------------
+    function save() {
+        $('tbEntries').value = JSON.stringify(entries);
+    }
+
+    function renderList() {
+        save();
+        const list = $('tbList');
+        list.innerHTML = '';
+        if (!entries.length) {
+            list.appendChild(el('li', {class: 'tb-empty', text: 'No buses yet. Add one below.'}));
+            return;
+        }
+        entries.forEach((e, i) => {
+            const eta = etaByKey[keyOf(e)];
+            const etaClass = eta && ['arriving', 'approaching', 'minutes'].includes(eta.state) ? 'tb-eta live' : 'tb-eta';
+            list.appendChild(el('li', {class: 'tb-item'}, [
+                el('span', {class: 'tb-badge', text: e.routeName}),
+                el('div', {class: 'tb-item-info'}, [
+                    el('div', {class: 'tb-item-dest', text: e.dest ? `往 ${e.dest}` : ''}),
+                    el('div', {class: 'tb-item-stop', text: e.stopName}),
+                ]),
+                el('span', {class: etaClass, text: eta ? eta.eta : ''}),
+                el('button', {type: 'button', class: 'tb-icon-btn', title: 'Move up', text: '▲',
+                    onclick: () => move(i, -1)}),
+                el('button', {type: 'button', class: 'tb-icon-btn', title: 'Move down', text: '▼',
+                    onclick: () => move(i, 1)}),
+                el('button', {type: 'button', class: 'tb-icon-btn remove', title: 'Remove', text: '✕',
+                    onclick: () => { entries.splice(i, 1); renderList(); }}),
+            ]));
+        });
+        const buttons = list.querySelectorAll('.tb-item');
+        buttons[0].querySelector('[title="Move up"]').disabled = true;
+        buttons[buttons.length - 1].querySelector('[title="Move down"]').disabled = true;
+    }
+
+    function move(i, delta) {
+        const j = i + delta;
+        if (j < 0 || j >= entries.length) return;
+        [entries[i], entries[j]] = [entries[j], entries[i]];
+        renderList();
+    }
+
+    function addEntry(entry) {
+        if (entries.some(e => keyOf(e) === keyOf(entry))) {
+            setStatus('This bus is already on the list.', true);
+            return false;
+        }
+        if (entries.length >= MAX_ENTRIES) {
+            setStatus('The list is full (12 buses).', true);
+            return false;
+        }
+        entries.push(entry);
+        renderList();
+        return true;
+    }
+
+    async function refreshEta() {
+        if (!entries.length) return;
+        $('tbEtaTime').textContent = 'Loading...';
+        try {
+            const data = await api('eta', {entries: JSON.stringify(entries)});
+            etaByKey = {};
+            entries.forEach((e, i) => { if (data.rows[i]) etaByKey[keyOf(e)] = data.rows[i]; });
+            $('tbEtaTime').textContent = data.updateTime ? `Data time: ${data.updateTime}` : '';
+            renderList();
+        } catch (err) {
+            $('tbEtaTime').textContent = '';
+            setStatus(err.message, true);
+        }
+    }
+
+    // ---------------- by route ----------------
+    async function searchRoutes() {
+        const q = $('tbRouteQuery').value.trim();
+        const box = $('tbRouteResults');
+        box.innerHTML = '';
+        $('tbRoutePicker').style.display = 'none';
+        if (!q) return;
+        setStatus('Searching...');
+        try {
+            const data = await api('routes', {q});
+            setStatus(data.routes.length ? '' : 'No matching routes found.');
+            data.routes.forEach(r => {
+                const chip = el('button', {type: 'button', class: 'tb-chip', onclick: () => selectRoute(r, chip)}, [
+                    el('span', {text: r.name}),
+                    el('small', {text: `${r.departure} ⇄ ${r.destination}`}),
+                ]);
+                box.appendChild(chip);
+            });
+            if (data.routes.length === 1) box.firstChild.click();
+        } catch (err) {
+            setStatus(err.message, true);
+        }
+    }
+
+    async function selectRoute(route, chip) {
+        document.querySelectorAll('#tbRouteResults .tb-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        selectedRoute = route;
+        setStatus('Loading stops...');
+        try {
+            const data = await api('route_stops', {routeId: route.id});
+            routeDirections = data.directions;
+            const dir = $('tbDirection');
+            dir.innerHTML = '';
+            routeDirections.forEach((d, i) => dir.appendChild(el('option', {value: i, text: `往 ${d.dest || d.goBack}`})));
+            fillStops();
+            $('tbRoutePicker').style.display = routeDirections.length ? 'block' : 'none';
+            setStatus(routeDirections.length ? '' : 'This route has no stop data.', !routeDirections.length);
+        } catch (err) {
+            setStatus(err.message, true);
+        }
+    }
+
+    function fillStops() {
+        const d = routeDirections[$('tbDirection').value];
+        const stop = $('tbStop');
+        stop.innerHTML = '';
+        if (!d) return;
+        d.stops.forEach((s, i) => stop.appendChild(el('option', {value: i, text: `${i + 1}. ${s.name}`})));
+    }
+
+    function addFromRoute() {
+        const d = routeDirections[$('tbDirection').value];
+        const s = d && d.stops[$('tbStop').value];
+        if (!selectedRoute || !s) return;
+        if (addEntry({routeId: selectedRoute.id, routeName: selectedRoute.name, stopId: s.id,
+                      stopName: s.name, goBack: d.goBack, dest: d.dest})) {
+            setStatus(`Added ${selectedRoute.name}.`);
+            refreshEta();
+        }
+    }
+
+    // ---------------- by stop ----------------
+    async function searchStops() {
+        const q = $('tbStopQuery').value.trim();
+        const box = $('tbStopResults');
+        box.innerHTML = '';
+        if (!q) return;
+        setStatus('Searching...');
+        try {
+            const data = await api('stops', {q});
+            setStatus(data.locations.length ? '' : 'No matching stops found.');
+            data.locations.forEach(loc => {
+                const routeBox = el('div', {class: 'tb-location-routes'});
+                loc.routes.forEach((r, i) => {
+                    const id = `tbLoc${box.childElementCount}_${i}`;
+                    routeBox.appendChild(el('label', {for: id}, [
+                        el('input', {type: 'checkbox', id}),
+                        el('span', {text: `${r.routeName} 往${r.dest}`}),
+                    ]));
+                });
+                const addBtn = el('button', {type: 'button', class: 'action-button compact', text: 'Add selected',
+                    onclick: () => {
+                        let added = 0;
+                        routeBox.querySelectorAll('input').forEach((cb, i) => {
+                            if (cb.checked && addEntry(loc.routes[i])) { added++; cb.checked = false; }
+                        });
+                        if (added) { setStatus(`Added ${added} bus(es).`); refreshEta(); }
+                    }});
+                box.appendChild(el('div', {class: 'tb-location'}, [
+                    el('div', {class: 'tb-location-name', text: loc.name}),
+                    el('div', {class: 'tb-location-addr', text: loc.address}),
+                    routeBox, addBtn,
+                ]));
+            });
+        } catch (err) {
+            setStatus(err.message, true);
+        }
+    }
+
+    // ---------------- wiring ----------------
+    function onEnter(input, fn) {
+        input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); fn(); } });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('.tb-tab').forEach(tab => tab.addEventListener('click', () => {
+            document.querySelectorAll('.tb-tab').forEach(t => t.classList.toggle('active', t === tab));
+            $('tbTabRoute').style.display = tab.dataset.tab === 'route' ? '' : 'none';
+            $('tbTabStop').style.display = tab.dataset.tab === 'stop' ? '' : 'none';
+            setStatus('');
+        }));
+        $('tbRouteSearch').addEventListener('click', searchRoutes);
+        $('tbStopSearch').addEventListener('click', searchStops);
+        onEnter($('tbRouteQuery'), searchRoutes);
+        onEnter($('tbStopQuery'), searchStops);
+        $('tbDirection').addEventListener('change', fillStops);
+        $('tbAddRoute').addEventListener('click', addFromRoute);
+        $('tbRefreshEta').addEventListener('click', refreshEta);
+
+        if (loadPluginSettings) {
+            $('tbTitle').value = pluginSettings.title || '';
+            $('tbSortBy').value = pluginSettings.sortBy || 'eta';
+            try {
+                const saved = JSON.parse(pluginSettings.entries || '[]');
+                if (Array.isArray(saved)) entries = saved;
+            } catch (e) { entries = []; }
+        }
+        renderList();
+        refreshEta();
+
+        // "Add to Playlist" resets the form; keep the hidden list in sync with what is shown
+        document.getElementById('settingsForm').addEventListener('reset', () => {
+            setTimeout(() => { entries = []; etaByKey = {}; renderList(); }, 0);
+        });
+    });
+})();
+</script>

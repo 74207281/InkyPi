@@ -1,0 +1,23 @@
+{% extends "plugin.html" %}
+
+{% block content %}
+<div class="bus-board" style="--rows: {{ row_count }};">
+    <header class="bus-header">
+        <div class="bus-title">{{ title }}</div>
+        <div class="bus-updated">{{ updated }} 更新</div>
+    </header>
+
+    <div class="bus-rows">
+        {% for row in rows %}
+        <div class="bus-row state-{{ row.state }}">
+            <div class="bus-route"><span>{{ row.route }}</span></div>
+            <div class="bus-info">
+                <div class="bus-dest">{% if row.dest %}往 {{ row.dest }}{% endif %}</div>
+                {% if show_stop and row.stop %}<div class="bus-stop">{{ row.stop }}</div>{% endif %}
+            </div>
+            <div class="bus-eta"><span>{{ row.eta }}</span></div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}
