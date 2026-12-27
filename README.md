@@ -1,161 +1,151 @@
-# InkyPi 
+# InkyPi (Taiwan Edition / 台灣版)
 
 <img src="./docs/images/inky_clock.jpg" />
 
+This is a fork of [fatihak/InkyPi](https://github.com/fatihak/InkyPi), an open-source e-ink display powered by a Raspberry Pi. It adds two things for users in Taiwan:
 
-## About InkyPi 
-InkyPi is an open-source, customizable E-Ink display powered by a Raspberry Pi. Designed for simplicity and flexibility, it allows you to effortlessly display the content you care about, with a simple web interface that makes setup and configuration effortless.
+- **Traditional Chinese web UI (繁體中文介面)**: switch the web UI between English and Traditional Chinese with one button.
+- **Weather from the Central Weather Administration (中央氣象署, CWA)**: township-level forecasts, live station observations, weather and typhoon warnings, and optional air quality data from the Ministry of Environment.
 
-**Features**:
-- Natural paper-like aethetic: crisp, minimalist visuals that are easy on the eyes, with no glare or backlight
-- Web Interface allows you to update and configure the display from any device on your network
-- Minimize distractions: no LEDS, noise, or notifications, just the content you care about
-- Easy installation and configuration, perfect for beginners and makers alike
-- Open source project allowing you to modify, customize, and create your own plugins
-- Set up scheduled playlists to display different plugins at designated times
+Everything else works the same as upstream InkyPi. See [Upstream InkyPi](#upstream-inkypi) below for the original features, hardware list and general documentation.
 
-**Plugins**:
+---
 
-- Image Upload: Upload and display any image from your browser
-- Daily Newspaper/Comic: Show daily comics and front pages of major newspapers from around the world
-- Clock: Customizable clock faces for displaying time
-- AI Image/Text: Generate images and dynamic text from prompts using OpenAI's models
-- Weather: Display current weather conditions and multi-day forecasts with a customizable layout
-- Calendar: Visualize your calendar from Google, Outlook, or Apple Calendar with customizable layouts
+## What's Different in This Fork
 
-And additional plugins coming soon! For documentation on building custom plugins, see [Building InkyPi Plugins](./docs/building_plugins.md).
+### 1. English / Traditional Chinese UI toggle (中英切換)
 
-See [the wiki](https://github.com/fatihak/InkyPi/wiki) for a list of community-maintained third-party plugins.
+Every page of the web UI has a language switch button in its header.
 
-## Hardware 
-- Raspberry Pi (4 | 3 | Zero 2 W)
-    - Recommended to get 40 pin Pre Soldered Header
-- MicroSD Card (min 8 GB) like [this one](https://amzn.to/3G3Tq9W)
-- E-Ink Display:
-    - Inky Impression by Pimoroni
-        - **[13.3 Inch Display](https://collabs.shop/q2jmza)**
-        - **[7.3 Inch Display](https://collabs.shop/q2jmza)**
-        - **[5.7 Inch Display](https://collabs.shop/ns6m6m)**
-        - **[4 Inch Display](https://collabs.shop/cpwtbh)**
-    - Inky wHAT by Pimoroni
-        - **[4.2 Inch Display](https://collabs.shop/jrzqmf)**
-    - Waveshare e-Paper Displays
-        - Spectra 6 (E6) Full Color **[4 inch](https://www.waveshare.com/4inch-e-paper-hat-plus-e.htm?&aff_id=111126)** **[7.3 inch](https://www.waveshare.com/7.3inch-e-paper-hat-e.htm?&aff_id=111126)** **[13.3 inch](https://www.waveshare.com/13.3inch-e-paper-hat-plus-e.htm?&aff_id=111126)**
-        - Black and White **[7.5 inch](https://www.waveshare.com/7.5inch-e-paper-hat.htm?&aff_id=111126)** **[13.3 inch](https://www.waveshare.com/13.3inch-e-paper-hat-k.htm?&aff_id=111126)**
-        - See [Waveshare e-paper displays](https://www.waveshare.com/product/raspberry-pi/displays/e-paper.htm?&aff_id=111126) or visit their [Amazon store](https://amzn.to/3HPRTEZ) for additional models. Note that some models like the IT8951 based displays are not supported. See later section on [Waveshare e-Paper](#waveshare-display-support) compatibility for more information.
-- Picture Frame or 3D Stand
-    - See [community.md](./docs/community.md) for 3D models, custom builds, and other submissions from the community
+- The translation happens in the browser, in [`src/static/scripts/translate.js`](./src/static/scripts/translate.js). That file holds an English→Traditional Chinese dictionary, plus regex patterns for messages that contain values (for example backend responses and relative times such as "5 minutes ago").
+- It also translates text that pages change later through JavaScript, and messages shown in response modals and `alert()` dialogs.
+- Your choice is saved in the browser (`localStorage['inkypi-lang']`), so it applies on every page and every visit.
+- It translates **only the web UI**. The images sent to the e-paper display are not affected.
+- It uses Taiwanese terms, for example 外掛 (plugin), 資料 (data) and 實例 (instance).
 
-**Disclosure:** The links above are affiliate links. I may earn a commission from qualifying purchases made through them, at no extra cost to you, which helps maintain and develop this project.
+> **Contributors:** if you add or change any English text a user sees (in templates, a plugin's `settings.html`, or a JSON message from a blueprint), add its Traditional Chinese translation to `translate.js` too.
 
-## Installation
-To install InkyPi, follow these steps:
+### 2. CWA weather provider (中央氣象署)
 
-1. Clone the repository:
+The Weather plugin has a new provider, **中央氣象署**, next to OpenWeatherMap and Open-Meteo.
+
+| Feature | CWA Open Data source |
+| --- | --- |
+| Township forecast (3-day hourly and 1-week daily) | `F-D0047-xxx`, one dataset pair per county |
+| Current conditions from the nearest weather stations | `O-A0003-001` / `O-A0001-001` |
+| Weather and typhoon warnings (天氣特報 / 颱風警報) | `W-C0033-001` |
+| Text forecast summary (天氣預報綜合描述) | from the township forecast |
+| Air quality (AQI), optional | MOENV `aqx_p_432` |
+
+**Setting it up:**
+
+- Choose your location with the **縣市 (county)** and **鄉鎮市區 (district)** menus instead of entering latitude and longitude. The plugin uses the centre of the district you pick as its coordinates.
+- Two new options: **Display alerts** (show weather and typhoon warnings) and **Display forecast text** (show the text summary). Both work only with the CWA provider.
+- When either option is on and there is something to show, the layout switches to a more compact version to make room. Warnings are shown with their end time (`至 …`).
+- If CWA does not return a value, that item is left out rather than filled with a made-up number.
+
+**Code layout:**
+
+- [`src/plugins/weather/weather.py`](./src/plugins/weather/weather.py): API calls, choosing the nearest station, and `parse_cwa_data()`, which builds the template values without any network access.
+- [`src/plugins/weather/cwa_parser.py`](./src/plugins/weather/cwa_parser.py): pure functions that parse CWA responses. They accept both the current PascalCase field names and the older camelCase ones.
+- [`tests/test_cwa_weather.py`](./tests/test_cwa_weather.py): unit tests for the parser.
+- CWA API reference: <https://opendata.cwa.gov.tw/dist/opendata-swagger.html>
+
+### 3. Other changes
+
+- New Python dependencies: `shapely` and `geopandas`, in `install/requirements*.txt`.
+- The settings page loads [Turf.js](https://turfjs.org/) from a CDN to find districts by point and compute district centres.
+- Fixed the FullCalendar download URL in `install/update_vendors.sh`.
+- `src/inkypi.py` now binds the server to `127.0.0.1` instead of `0.0.0.0`. **This means the web UI can only be opened on the Pi itself.** To manage the display from another device on your network, change it back to `0.0.0.0`.
+
+---
+
+## Installation (this fork)
+
+1. Clone this fork:
     ```bash
-    git clone https://github.com/fatihak/InkyPi.git
-    ```
-2. Navigate to the project directory:
-    ```bash
+    git clone https://github.com/74207281/InkyPi.git
     cd InkyPi
     ```
-3. Run the installation script with sudo:
-    ```bash
-    sudo bash install/install.sh [-W <waveshare device model>]
-    ``` 
-     Option: 
-    
-    * -W \<waveshare device model\> - specify this parameter **ONLY** if installing for a Waveshare display.  After the -W option specify the Waveshare device model e.g. epd7in3f.
+2. **Add the geographic data files.** These files are listed in `.gitignore`, so cloning does not include them. Copy them into place yourself:
 
-    e.g. for Inky displays use:
+    | File | Where it goes | What it is |
+    | --- | --- | --- |
+    | `TOWN_MOI_1140318.geojson` | `src/static/` | Township boundaries from the Ministry of the Interior (內政部鄉鎮市區界線), used by the county/district menus |
+    | `station.geojson` | `src/plugins/weather/shp/` | List of CWA weather stations, used to find the nearest stations |
+
+3. Run the installer, exactly as in upstream InkyPi:
     ```bash
-    sudo bash install/install.sh
+    sudo bash install/install.sh            # Pimoroni Inky
+    sudo bash install/install.sh -W epd7in3f # Waveshare (put your model here)
     ```
+4. **Add your API keys.** Open the web UI, go to **API Keys**, and add:
+    - `CWA_API_KEY`: required for the CWA provider. Get a free key at <https://opendata.cwa.gov.tw/>.
+    - `MOE_API_KEY`: optional, for AQI data. Get one at <https://data.moenv.gov.tw/>.
 
-    and for [Waveshare displays](#waveshare-display-support) use:
-    ```bash
-    sudo bash install/install.sh -W epd7in3f
-    ```
+    You can also put these keys in a `.env` file in the repository root.
+5. Add a **Weather** plugin instance, select **中央氣象署** as the provider, then choose your county and district.
 
-
-After the installation is complete, the script will prompt you to reboot your Raspberry Pi. Once rebooted, the display will update to show the InkyPi splash screen.
-
-Note: 
-- The installation script requires sudo privileges to install and run the service. We recommend starting with a fresh installation of Raspberry Pi OS to avoid potential conflicts with existing software or configurations.
-- The installation process will automatically enable the required SPI and I2C interfaces on your Raspberry Pi.
-
-For more details, including instructions on how to image your microSD with Raspberry Pi OS, refer to [installation.md](./docs/installation.md). You can also checkout [this YouTube tutorial](https://youtu.be/L5PvQj1vfC4).
-
-## Update
-To update your InkyPi with the latest code changes, follow these steps:
-1. Navigate to the project directory:
-    ```bash
-    cd InkyPi
-    ```
-2. Fetch the latest changes from the repository:
-    ```bash
-    git pull
-    ```
-3. Run the update script with sudo:
-    ```bash
-    sudo bash install/update.sh
-    ```
-This process ensures that any new updates, including code changes and additional dependencies, are properly applied without requiring a full reinstallation.
-
-## Uninstall
-To install InkyPi, simply run the following command:
+### Local development (no Pi needed)
 
 ```bash
-sudo bash install/uninstall.sh
+python3 -m venv venv && source venv/bin/activate
+pip install -r install/requirements-dev.txt
+bash install/update_vendors.sh
+python src/inkypi.py --dev        # http://localhost:8080, uses a mock display
+pytest                            # includes tests/test_cwa_weather.py
 ```
 
-## Roadmap
-The InkyPi project is constantly evolving, with many exciting features and improvements planned for the future.
+In dev mode, the rendered image is saved to `mock_display_output/latest.png`. Plugins that render HTML need Chromium or Google Chrome installed.
 
-- Plugins, plugins, plugins
-- Modular layouts to mix and match plugins
-- Support for buttons with customizable action bindings
-- Improved Web UI on mobile devices
+---
 
-Check out the public [trello board](https://trello.com/b/SWJYWqe4/inkypi) to explore upcoming features and vote on what you'd like to see next!
+## Upstream InkyPi
 
-## Waveshare Display Support
+The rest of this README summarises the original project. For full details, see the [upstream repository](https://github.com/fatihak/InkyPi).
 
-Waveshare offers a range of e-Paper displays, similar to the Inky screens from Pimoroni, but with slightly different requirements. While Inky displays auto-configure via the inky Python library, Waveshare displays require model-specific drivers from their [Python EPD library](https://github.com/waveshareteam/e-Paper/tree/master/RaspberryPi_JetsonNano/python/lib/waveshare_epd).
+### About
 
-This project has been tested with several Waveshare models. **Displays based on the IT8951 controller are not supported**, and **screens smaller than 4 inches are not recommended** due to limited resolution.
+InkyPi is an open-source, customizable e-ink display powered by a Raspberry Pi. It shows the content you care about, and you set it up from a simple web interface.
 
-If your display model has a corresponding driver in the link above, it’s likely to be compatible. When running the installation script, use the -W option to specify your display model (without the .py extension). The script will automatically fetch and install the correct driver.
+**Features:**
+- Paper-like look: sharp, simple visuals with no glare or backlight
+- Update and configure the display from a web interface
+- Fewer distractions: no LEDs, noise or notifications
+- Easy to install and configure
+- Open source, so you can modify it and write your own plugins
+- Scheduled playlists that show different plugins at set times
+
+**Plugins:** Image Upload, Daily Newspaper/Comic, Clock, AI Image/Text, Weather, Calendar, and others. To build your own, see [Building InkyPi Plugins](./docs/building_plugins.md). The [upstream wiki](https://github.com/fatihak/InkyPi/wiki) lists third-party plugins maintained by the community.
+
+### Hardware
+
+- Raspberry Pi (4 | 3 | Zero 2 W), ideally with a pre-soldered 40-pin header
+- MicroSD card (8 GB or larger)
+- E-ink display:
+    - Pimoroni Inky Impression (13.3", 7.3", 5.7", 4") or Inky wHAT (4.2")
+    - Waveshare e-Paper displays: Spectra 6 (E6) full colour, or black and white. Displays based on the IT8951 controller are **not** supported, and screens smaller than 4" are not recommended.
+- A picture frame or 3D-printed stand. See [community.md](./docs/community.md).
+
+### Waveshare display support
+
+Inky displays configure themselves through the `inky` Python library. Waveshare displays instead need a driver for your specific model from the [Waveshare EPD library](https://github.com/waveshareteam/e-Paper/tree/master/RaspberryPi_JetsonNano/python/lib/waveshare_epd). Give the installer your model name with `-W`, without the `.py` extension, and it downloads the right driver.
+
+### Update / Uninstall
+
+```bash
+git pull && sudo bash install/update.sh   # update
+sudo bash install/uninstall.sh            # uninstall
+```
+
+For more on installation, see [installation.md](./docs/installation.md). If something goes wrong, see the [troubleshooting guide](./docs/troubleshooting.md), which also covers known issues on the Pi Zero W.
 
 ## License
 
-Distributed under the GPL 3.0 License, see [LICENSE](./LICENSE) for more information.
-
-This project includes fonts and icons with separate licensing and attribution requirements. See [Attribution](./docs/attribution.md) for details.
-
-## Issues
-
-Check out the [troubleshooting guide](./docs/troubleshooting.md). If you're still having trouble, feel free to create an issue on the [GitHub Issues](https://github.com/fatihak/InkyPi/issues) page.
-
-If you're using a Pi Zero W, note that there are known issues during the installation process. See [Known Issues during Pi Zero W Installation](./docs/troubleshooting.md#known-issues-during-pi-zero-w-installation) section in the troubleshooting guide for additional details..
-
-## Sponsoring
-
-InkyPi is maintained and developed with the help of sponsors. If you enjoy the project or find it useful, consider supporting its continued development.
-
-<p align="center">
-<a href="https://github.com/sponsors/fatihak" target="_blank"><img src="https://user-images.githubusercontent.com/345274/133218454-014a4101-b36a-48c6-a1f6-342881974938.png" alt="Become a Patreon" height="35" width="auto"></a>
-<a href="https://www.patreon.com/akzdev" target="_blank"><img src="https://c5.patreon.com/external/logo/become_a_patron_button.png" alt="Become a Patreon" height="35" width="auto"></a>
-<a href="https://www.buymeacoffee.com/akzdev" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/default-orange.png" alt="Buy Me A Coffee" height="35" width="auto"></a>
-</p>
-
+Distributed under the GPL 3.0 License, see [LICENSE](./LICENSE). Fonts and icons have their own licences; see [Attribution](./docs/attribution.md). Weather data comes from CWA Open Data and MOENV Open Data under the Open Government Data License, Taiwan (政府資料開放授權條款).
 
 ## Acknowledgements
 
-Check out these similar projects:
-
-- [PaperPi](https://github.com/txoof/PaperPi) - awesome project that supports waveshare devices
-    - shoutout to @txoof for assisting with InkyPi's installation process
-- [InkyCal](https://github.com/aceinnolab/Inkycal) - has modular plugins for building custom dashboards
-- [PiInk](https://github.com/tlstommy/PiInk) - inspiration behind InkyPi's flask web ui
-- [rpi_weather_display](https://github.com/sjnims/rpi_weather_display) - alternative eink weather dashboard with advanced power efficiency
+- [fatihak/InkyPi](https://github.com/fatihak/InkyPi), the original project. If you find it useful, consider [sponsoring the upstream author](https://github.com/sponsors/fatihak).
+- [中央氣象署開放資料平臺](https://opendata.cwa.gov.tw/) and [環境部環境資料開放平臺](https://data.moenv.gov.tw/)
+- Similar projects: [PaperPi](https://github.com/txoof/PaperPi), [InkyCal](https://github.com/aceinnolab/Inkycal), [PiInk](https://github.com/tlstommy/PiInk), [rpi_weather_display](https://github.com/sjnims/rpi_weather_display)
