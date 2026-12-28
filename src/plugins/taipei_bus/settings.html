@@ -64,10 +64,28 @@
     <div class="tb-hint">Up to 12 buses are shown. Fewer buses means larger text on the display.</div>
 </div>
 
+<!-- TDX update hours -->
+<div class="tb-section" id="tbTdxHours" style="display:none">
+    <div class="tb-section-title">Keelung and highway bus updates</div>
+    <div class="tb-search">
+        <label for="tbTdxStart">From</label>
+        <input type="time" id="tbTdxStart" name="tdxStart" class="form-input" value="06:00">
+        <label for="tbTdxEnd">to</label>
+        <input type="time" id="tbTdxEnd" name="tdxEnd" class="form-input" value="23:00">
+    </div>
+    <div class="tb-hint">TDX points are limited, so updates are spread over these hours. Shorter hours mean more frequent updates.</div>
+</div>
+
 <!-- Add buses -->
 <div class="tb-section">
     <div class="tb-section-title">Add a bus</div>
-    <div class="tb-tabs">
+    <label for="tbSource" class="form-label">Bus type:</label>
+    <select id="tbSource" class="form-input" style="margin-bottom:10px">
+        <option value="">Taipei City bus</option>
+        <option value="Keelung">Keelung City bus</option>
+        <option value="InterCity">Highway bus</option>
+    </select>
+    <div class="tb-tabs" id="tbTabs">
         <button type="button" class="tb-tab active" data-tab="route">By route</button>
         <button type="button" class="tb-tab" data-tab="stop">By stop</button>
     </div>
@@ -97,6 +115,7 @@
 
     <div id="tbStatus" class="tb-status"></div>
     <div class="tb-hint">Data: Taipei City bus open data (臺北市公車動態資訊). No API key required.</div>
+    <div class="tb-hint">Keelung and highway buses use TDX and need TDX_CLIENT_ID and TDX_CLIENT_SECRET on the API Keys page.</div>
 </div>
 
 <script>
@@ -109,7 +128,8 @@
     let selectedRoute = null;
 
     const $ = (id) => document.getElementById(id);
-    const keyOf = (e) => `${e.routeId}:${e.stopId}`;
+    const SOURCE_LABELS = {Keelung: '基隆', InterCity: '公路'};
+    const keyOf = (e) => `${e.source || ''}:${e.routeId}:${e.stopId}:${e.source ? e.goBack : ''}`;
 
     function el(tag, attrs = {}, children = []) {
         const node = document.createElement(tag);
@@ -144,6 +164,7 @@
 
     function renderList() {
         save();
+        $('tbTdxHours').style.display = entries.some(e => e.source) ? '' : 'none';
         const list = $('tbList');
         list.innerHTML = '';
         if (!entries.length) {
@@ -156,7 +177,7 @@
             list.appendChild(el('li', {class: 'tb-item'}, [
                 el('span', {class: 'tb-badge', text: e.routeName}),
                 el('div', {class: 'tb-item-info'}, [
-                    el('div', {class: 'tb-item-dest', text: e.dest ? `往 ${e.dest}` : ''}),
+                    el('div', {class: 'tb-item-dest', text: (e.source ? `${SOURCE_LABELS[e.source]}・` : '') + (e.dest ? `往 ${e.dest}` : '')}),
                     el('div', {class: 'tb-item-stop', text: e.stopName}),
                 ]),
                 el('span', {class: etaClass, text: eta ? eta.eta : ''}),
@@ -194,14 +215,17 @@
         return true;
     }
 
-    async function refreshEta() {
+    // TDX buses are only asked for when `live` is set (the button), because each call uses points
+    async function refreshEta(live = false) {
         if (!entries.length) return;
         $('tbEtaTime').textContent = 'Loading...';
         try {
-            const data = await api('eta', {entries: JSON.stringify(entries)});
+            const data = await api('eta', {entries: JSON.stringify(entries), live: live ? '1' : '0'});
             etaByKey = {};
             entries.forEach((e, i) => { if (data.rows[i]) etaByKey[keyOf(e)] = data.rows[i]; });
-            $('tbEtaTime').textContent = data.updateTime ? `Data time: ${data.updateTime}` : '';
+            $('tbEtaTime').textContent = [data.updateTime && `Data time: ${data.updateTime}`,
+                data.tdxTime && `TDX: ${data.tdxTime}`].filter(Boolean).join(' / ');
+            if (data.error) setStatus(data.error, true);
             renderList();
         } catch (err) {
             $('tbEtaTime').textContent = '';
@@ -218,7 +242,7 @@
         if (!q) return;
         setStatus('Searching...');
         try {
-            const data = await api('routes', {q});
+            const data = await api('routes', {q, source: $('tbSource').value});
             setStatus(data.routes.length ? '' : 'No matching routes found.');
             data.routes.forEach(r => {
                 const chip = el('button', {type: 'button', class: 'tb-chip', onclick: () => selectRoute(r, chip)}, [
@@ -236,14 +260,14 @@
     async function selectRoute(route, chip) {
         document.querySelectorAll('#tbRouteResults .tb-chip').forEach(c => c.classList.remove('active'));
         chip.classList.add('active');
-        selectedRoute = route;
+        selectedRoute = {...route, source: $('tbSource').value};
         setStatus('Loading stops...');
         try {
-            const data = await api('route_stops', {routeId: route.id});
+            const data = await api('route_stops', {routeId: route.id, source: selectedRoute.source});
             routeDirections = data.directions;
             const dir = $('tbDirection');
             dir.innerHTML = '';
-            routeDirections.forEach((d, i) => dir.appendChild(el('option', {value: i, text: `往 ${d.dest || d.goBack}`})));
+            routeDirections.forEach((d, i) => dir.appendChild(el('option', {value: i, text: `往 ${d.dest || d.goBack}` + (d.variant && d.variant !== route.name ? ` (${d.variant})` : '')})));
             fillStops();
             $('tbRoutePicker').style.display = routeDirections.length ? 'block' : 'none';
             setStatus(routeDirections.length ? '' : 'This route has no stop data.', !routeDirections.length);
@@ -264,8 +288,10 @@
         const d = routeDirections[$('tbDirection').value];
         const s = d && d.stops[$('tbStop').value];
         if (!selectedRoute || !s) return;
-        if (addEntry({routeId: selectedRoute.id, routeName: selectedRoute.name, stopId: s.id,
-                      stopName: s.name, goBack: d.goBack, dest: d.dest})) {
+        const entry = {routeId: selectedRoute.id, routeName: selectedRoute.name, stopId: s.id,
+                       stopName: s.name, goBack: d.goBack, dest: d.dest};
+        if (selectedRoute.source) entry.source = selectedRoute.source;
+        if (addEntry(entry)) {
             setStatus(`Added ${selectedRoute.name}.`);
             refreshEta();
         }
@@ -327,11 +353,20 @@
         onEnter($('tbStopQuery'), searchStops);
         $('tbDirection').addEventListener('change', fillStops);
         $('tbAddRoute').addEventListener('click', addFromRoute);
-        $('tbRefreshEta').addEventListener('click', refreshEta);
+        $('tbRefreshEta').addEventListener('click', () => refreshEta(true));
+        $('tbSource').addEventListener('change', () => {
+            // Searching TDX by stop would mean downloading every stop, so only routes are offered
+            document.querySelector('.tb-tab[data-tab="route"]').click();
+            $('tbTabs').style.display = $('tbSource').value ? 'none' : '';
+            $('tbRouteResults').innerHTML = '';
+            $('tbRoutePicker').style.display = 'none';
+        });
 
         if (loadPluginSettings) {
             $('tbTitle').value = pluginSettings.title || '';
             $('tbSortBy').value = pluginSettings.sortBy || 'eta';
+            $('tbTdxStart').value = pluginSettings.tdxStart || '06:00';
+            $('tbTdxEnd').value = pluginSettings.tdxEnd || '23:00';
             try {
                 const saved = JSON.parse(pluginSettings.entries || '[]');
                 if (Array.isArray(saved)) entries = saved;

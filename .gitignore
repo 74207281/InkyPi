@@ -175,3 +175,6 @@ mock_display_output/
 shp/
 *.geojson
 turf.js
+
+# TDX points used and route cache (per device)
+src/config/tdx_*.json*

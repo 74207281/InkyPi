@@ -179,6 +179,39 @@
             color: #FFCC80;
         }
         
+        .usage-panel {
+            border: 1px solid var(--border-color, #ddd);
+            border-radius: 8px;
+            padding: 12px 15px;
+            margin-top: 20px;
+            color: var(--text-primary, #333);
+        }
+
+        .usage-title { font-weight: bold; margin-bottom: 8px; }
+        .usage-points { font-size: 20px; font-weight: bold; }
+
+        .usage-bar {
+            height: 10px;
+            margin: 8px 0 12px;
+            border-radius: 5px;
+            overflow: hidden;
+            background: var(--border-color, #ddd);
+        }
+
+        .usage-bar-fill { height: 100%; background: var(--accent-primary, #1abc9c); }
+        .usage-bar-fill.high { background: #E53935; }
+
+        .usage-stats {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: 4px 16px;
+            margin: 0 0 8px;
+            font-size: 14px;
+        }
+
+        .usage-stats dd { margin: 0; }
+        .usage-note { font-size: 12px; color: var(--text-secondary, #666); line-height: 1.5; }
+
         .empty-state {
             text-align: center;
             padding: 40px 20px;
@@ -233,6 +266,8 @@
                     <span>+</span> Add API Key
                 </button>
                 <button type="button" class="btn-preset" data-key="CWA_API_KEY" onclick="addPreset(this)">CWA_API_KEY</button>
+                <button type="button" class="btn-preset" data-key="TDX_CLIENT_ID" onclick="addPreset(this)">TDX_CLIENT_ID</button>
+                <button type="button" class="btn-preset" data-key="TDX_CLIENT_SECRET" onclick="addPreset(this)">TDX_CLIENT_SECRET</button>
                 <button type="button" class="btn-preset" data-key="OPEN_WEATHER_MAP_SECRET" onclick="addPreset(this)">OPEN_WEATHER_MAP_SECRET</button>
                 <button type="button" class="btn-preset" data-key="OPEN_AI_SECRET" onclick="addPreset(this)">OPEN_AI_SECRET</button>
                 <button type="button" class="btn-preset" data-key="NASA_SECRET" onclick="addPreset(this)">NASA_SECRET</button>
@@ -240,6 +275,26 @@
                 <button type="button" class="btn-preset" data-key="GITHUB_SECRET" onclick="addPreset(this)">GITHUB_SECRET</button>
             </div>
             
+            {% if tdx_usage %}
+            <!-- TDX points -->
+            <div class="usage-panel">
+                <div class="usage-title">TDX points this month</div>
+                <div class="usage-points">{{ tdx_usage.points }} / {{ tdx_usage.limit }}</div>
+                <div class="usage-bar">
+                    <div class="usage-bar-fill{% if tdx_usage.percent >= 80 %} high{% endif %}" style="width: {{ tdx_usage.percent }}%"></div>
+                </div>
+                <dl class="usage-stats">
+                    <dt>Points left</dt><dd>{{ tdx_usage.remaining }}</dd>
+                    <dt>Used today</dt><dd>{{ tdx_usage.today }}</dd>
+                    <dt>Calls</dt><dd>{{ tdx_usage.calls }}</dd>
+                    <dt>Data</dt><dd>{{ tdx_usage.megabytes }} MB</dd>
+                    <dt>Last call</dt><dd>{{ tdx_usage.last_call or '--' }}</dd>
+                    <dt>Resets on</dt><dd>{{ tdx_usage.resets }}</dd>
+                </dl>
+                <div class="usage-note">Estimated from this device's calls only. The official figure is in the TDX member center.</div>
+            </div>
+            {% endif %}
+
             <!-- Info Banner -->
             <div class="info-banner">
                 <span class="info-banner-icon">ℹ️</span>

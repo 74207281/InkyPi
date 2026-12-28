@@ -110,7 +110,7 @@
                 }
                 closeModal('scheduleModal');
 
-                if (clearFormOnSubmit) {
+                if (clearFormOnSubmit && response.ok) {
                     form.reset()
                     uploadedFiles = {};
                     document.querySelectorAll('input[clear-on-submit]').forEach(input => {

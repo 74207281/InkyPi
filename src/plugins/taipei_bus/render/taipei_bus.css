@@ -116,3 +116,14 @@
   font-size: min(calc(var(--row-h) * 0.32), 7vh, 4.5vw);
   font-weight: 400;
 }
+
+/* Operator tag, shown when the board mixes Taipei, Keelung and highway buses */
+.bus-source {
+  display: inline-block;
+  margin-right: 0.4em;
+  padding: 0.05em 0.3em;
+  border: max(1px, 0.25vh) solid;
+  border-radius: 0.6vh;
+  font-size: 0.68em;
+  vertical-align: 0.12em;
+}
