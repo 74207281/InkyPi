@@ -51,12 +51,35 @@ The Weather plugin has a new provider, **中央氣象署**, next to OpenWeatherM
 - [`tests/test_cwa_weather.py`](./tests/test_cwa_weather.py): unit tests for the parser.
 - CWA API reference: <https://opendata.cwa.gov.tw/dist/opendata-swagger.html>
 
-### 3. Other changes
+### 3. Multiple WiFi networks
+
+The WiFi page (📶 on the main page) stores several networks. The device joins whichever saved one is in range, at boot and whenever it loses its current network. You can also scan, switch networks by hand, or forget one. If a manual switch fails, the device goes back to the previous network.
+
+- Requires NetworkManager (Raspberry Pi OS Bookworm or later) and a WiFi interface named `wlan0`. Raspberry Pi 2 Model B has no built-in WiFi, so it needs a USB adapter.
+- NetworkManager keeps the passwords, readable by root only. The web UI never shows them.
+- The device does not leave a working network just because another saved one appears.
+- With the hotspot from `install/setup-hotspot.sh` in `dual` mode, switching networks can drop hotspot clients for a few seconds. In `ap-only` mode, `wlan0` is the hotspot, so joining a network turns the hotspot off.
+
+### 4. Hotspot-only web UI
+
+The Pi stays on your WiFi for internet access and runs its own hotspot at the same time (`dual` mode, the default). Only devices on the hotspot can open the web UI; devices on your WiFi get a 403 error.
+
+```bash
+sudo bash install/setup-hotspot.sh      # prints the hotspot name and password
+sudo systemctl restart inkypi.service   # needed if you changed AP_IP
+```
+
+Join the hotspot, then open <http://192.168.4.1/>. Anyone with the hotspot password can use the web UI.
+
+- Your WiFi must not use `192.168.4.x` addresses too, or its devices would pass the check. If it does, choose another address: `sudo AP_IP=10.42.7.1 bash install/setup-hotspot.sh`.
+- If the hotspot fails, use SSH: `ssh -L 8080:127.0.0.1:80 <user>@<pi>`, then open <http://localhost:8080>.
+
+### 5. Other changes
 
 - New Python dependencies: `shapely` and `geopandas`, in `install/requirements*.txt`.
 - The settings page loads [Turf.js](https://turfjs.org/) from a CDN to find districts by point and compute district centres.
 - Fixed the FullCalendar download URL in `install/update_vendors.sh`.
-- `src/inkypi.py` now binds the server to `127.0.0.1` instead of `0.0.0.0`. **This means the web UI can only be opened on the Pi itself.** To manage the display from another device on your network, change it back to `0.0.0.0`.
+- The web UI only answers devices on the Pi's own hotspot (see below).
 
 ---
 
