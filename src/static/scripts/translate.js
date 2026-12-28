@@ -142,6 +142,41 @@
         "Enter value": "輸入金鑰值",
         "(unchanged)": "（未變更）",
 
+        // ===== WiFi page =====
+        "WiFi Networks": "WiFi 網路",
+        "The device automatically joins a saved network when it is in range.": "裝置會在訊號範圍內自動連線至已儲存的網路。",
+        "Saved Networks": "已儲存的網路",
+        "Add Network": "新增網路",
+        "WiFi name": "WiFi 名稱",
+        "Scan": "掃描",
+        "Scanning...": "掃描中...",
+        "Password": "密碼",
+        "Password (leave empty for an open network)": "密碼（開放網路請留空）",
+        "Hidden network": "隱藏的網路",
+        "No saved networks yet.": "尚未儲存任何網路。",
+        "Connected": "已連線",
+        "Connect": "連線",
+        "Forget": "忘記",
+        "Forget this network?": "要忘記此網路嗎？",
+        "Forget the network in use? The device will go offline unless another saved network is in range.": "要忘記目前使用中的網路嗎？除非範圍內有其他已儲存的網路，否則裝置將會離線。",
+        "Connecting. This page may stop responding if the device changes network.": "正在連線。若裝置切換網路，此頁面可能會停止回應。",
+        "Connected to the network.": "已連線至網路。",
+        "Could not connect. Check the password and that the network is in range.": "無法連線。請確認密碼正確，且網路在訊號範圍內。",
+        "Lost contact with the device. It may have moved to another network.": "與裝置失去連線，裝置可能已切換至其他網路。",
+        "No networks found": "找不到任何網路",
+        "WiFi network saved.": "WiFi 網路已儲存。",
+        "WiFi network removed.": "WiFi 網路已移除。",
+        "NetworkManager is not available on this device": "此裝置無法使用 NetworkManager",
+        "NetworkManager did not respond in time": "NetworkManager 回應逾時",
+        "NetworkManager could not complete the request": "NetworkManager 無法完成要求",
+        "WiFi name must be 1 to 32 characters": "WiFi 名稱長度須為 1 至 32 個字元",
+        "WiFi password must be 8 to 63 characters": "WiFi 密碼長度須為 8 至 63 個字元",
+        "This network is already saved. Enter a password to update it.": "此網路已儲存。請輸入密碼以更新。",
+        "This network uses a login type that cannot be edited here": "此網路的登入方式無法在此編輯",
+        "Saved network not found": "找不到已儲存的網路",
+        "Already connecting to a network": "正在連線至網路",
+        "Invalid request": "要求無效",
+
         // ===== Backend messages (blueprints/*.py) =====
         "Saved settings.": "設定已儲存。",
         "Display updated": "畫面已更新",
@@ -679,6 +714,13 @@
                 return originalAlert.call(window, tr(message));
             };
             window.alert.__translated = true;
+        }
+        if (!window.confirm.__translated) {
+            const originalConfirm = window.confirm;
+            window.confirm = function (message) {
+                return originalConfirm.call(window, tr(message));
+            };
+            window.confirm.__translated = true;
         }
     }
 

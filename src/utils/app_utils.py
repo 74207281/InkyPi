@@ -104,13 +104,13 @@ def get_fonts():
 def get_font_path(font_name):
     return resolve_path(os.path.join("static", "fonts", FONTS[font_name]))
 
-def generate_startup_image(dimensions=(800,480)):
+def generate_startup_image(dimensions=(800,480), ip=None):
     bg_color = (255,255,255)
     text_color = (0,0,0)
     width, height = dimensions
 
     hostname = socket.gethostname()
-    ip = get_ip_address()
+    ip = ip or get_ip_address()
 
     image = Image.new("RGBA", dimensions, bg_color)
     image_draw = ImageDraw.Draw(image)

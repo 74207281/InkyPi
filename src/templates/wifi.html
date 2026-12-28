@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WiFi Networks</title>
+    <script>
+        (function() {
+            const theme = localStorage.getItem('inkypi-theme') ||
+                         (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            if (theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" type="text/css" href="{{ url_for('static',filename='styles/main.css') }}">
+    <script src="{{ url_for('static', filename='scripts/dark_mode.js') }}"></script>
+    <script src="{{ url_for('static', filename='scripts/translate.js') }}"></script>
+    <script src="{{ url_for('static', filename='scripts/response_modal.js') }}"></script>
+    <style>
+        .wifi-container { max-width: 700px; margin: 0 auto; }
+        .wifi-container h2 { font-size: 18px; margin: 24px 0 10px; }
+        .wifi-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+        .wifi-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .wifi-state { color: #4CAF50; font-size: 14px; }
+        .wifi-container .form-input { flex: 1; min-width: 0; }
+    </style>
+</head>
+<body>
+    <div class="frame">
+        <button onclick="history.back()" class="back-button">← Back</button>
+        <div class="app-header">
+            <div class="header-content">
+                <div class="title-container">
+                    <span style="font-size: 28px; margin-right: 10px;">📶</span>
+                    <h1 class="app-title">WiFi Networks</h1>
+                </div>
+            </div>
+        </div>
+        <div class="separator"></div>
+
+        <div class="wifi-container">
+            {% if not available %}
+            <p>NetworkManager is not available on this device</p>
+            {% else %}
+            <p>The device automatically joins a saved network when it is in range.</p>
+
+            <h2>Saved Networks</h2>
+            <div id="savedList"></div>
+
+            <h2>Add Network</h2>
+            <form id="addForm">
+                <div class="wifi-row">
+                    <input type="text" id="ssid" class="form-input" list="scanList" placeholder="WiFi name" aria-label="WiFi name" autocomplete="off" required>
+                    <datalist id="scanList" translate="no"></datalist>
+                    <button type="button" id="scanButton" class="header-button">Scan</button>
+                </div>
+                <div class="wifi-row">
+                    <input type="password" id="password" class="form-input" placeholder="Password (leave empty for an open network)" aria-label="Password" autocomplete="new-password">
+                </div>
+                <div class="wifi-row">
+                    <input type="checkbox" id="hidden">
+                    <label for="hidden">Hidden network</label>
+                </div>
+                <div class="buttons-container">
+                    <button type="submit" class="action-button">Save</button>
+                </div>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% include 'response_modal.html' %}
+
+    {% if available %}
+    <script>
+        const savedList = document.getElementById('savedList');
+        const scanButton = document.getElementById('scanButton');
+
+        async function request(url, body) {
+            const options = body === undefined ? {} : {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            };
+            const response = await fetch(url, options);
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(result.error || 'An error occurred while processing your request.');
+            }
+            return result;
+        }
+
+        function showError(error) {
+            // fetch() rejects with a TypeError when the device can't be reached
+            showResponseModal('failure', error instanceof TypeError
+                ? 'Lost contact with the device. It may have moved to another network.'
+                : error.message);
+        }
+
+        function button(label, onClick, warn) {
+            const el = document.createElement('button');
+            el.type = 'button';
+            el.className = 'header-button';
+            if (warn) {
+                el.style.backgroundColor = '#E53935';
+                el.style.color = '#fff';
+            }
+            el.textContent = label;
+            el.addEventListener('click', onClick);
+            return el;
+        }
+
+        async function loadSaved() {
+            const { networks } = await request('{{ url_for("wifi.saved_networks") }}');
+            savedList.replaceChildren();
+            if (!networks.length) {
+                savedList.textContent = 'No saved networks yet.';
+            }
+            for (const network of networks) {
+                const row = document.createElement('div');
+                row.className = 'wifi-row';
+                const name = document.createElement('span');
+                name.className = 'wifi-name notranslate';
+                name.textContent = network.ssid;
+                row.append(name);
+                if (network.active) {
+                    const state = document.createElement('span');
+                    state.className = 'wifi-state';
+                    state.textContent = 'Connected';
+                    row.append(state);
+                } else {
+                    row.append(button('Connect', () => connect(network)));
+                }
+                row.append(button('Forget', () => forget(network), true));
+                savedList.append(row);
+            }
+        }
+
+        async function forget(network) {
+            const question = network.active
+                ? 'Forget the network in use? The device will go offline unless another saved network is in range.'
+                : 'Forget this network?';
+            if (!confirm(question)) return;
+            try {
+                const result = await request('{{ url_for("wifi.forget_network") }}', { uuid: network.uuid });
+                showResponseModal('success', result.message);
+                await loadSaved();
+            } catch (error) {
+                showError(error);
+            }
+        }
+
+        async function connect(network) {
+            try {
+                await request('{{ url_for("wifi.connect_network") }}', { uuid: network.uuid });
+                showResponseModal('success', 'Connecting. This page may stop responding if the device changes network.');
+                // Up to 45 s to join, and as long again to return to the old network
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 3000));
+                    let status;
+                    try {
+                        status = await request('{{ url_for("wifi.connect_status") }}');
+                    } catch (error) {
+                        continue; // expected while the network is switching
+                    }
+                    if (status.state === 'connecting') continue;
+                    if (status.state === 'connected') {
+                        showResponseModal('success', 'Connected to the network.');
+                    } else {
+                        showResponseModal('failure', 'Could not connect. Check the password and that the network is in range.');
+                    }
+                    await loadSaved();
+                    return;
+                }
+                showError(new TypeError());
+            } catch (error) {
+                showError(error);
+            }
+        }
+
+        scanButton.addEventListener('click', async () => {
+            scanButton.disabled = true;
+            scanButton.textContent = 'Scanning...';
+            try {
+                const { networks } = await request('{{ url_for("wifi.scan_networks") }}', {});
+                document.getElementById('scanList').replaceChildren(...networks.map(network => {
+                    const option = document.createElement('option');
+                    option.value = network.ssid;
+                    option.label = `${network.secured ? '🔒 ' : ''}${network.signal}%`;
+                    return option;
+                }));
+                document.getElementById('ssid').focus();
+                if (!networks.length) showResponseModal('failure', 'No networks found');
+            } catch (error) {
+                showError(error);
+            } finally {
+                scanButton.disabled = false;
+                scanButton.textContent = 'Scan';
+            }
+        });
+
+        document.getElementById('addForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            try {
+                const result = await request('{{ url_for("wifi.save_network") }}', {
+                    ssid: document.getElementById('ssid').value,
+                    password: document.getElementById('password').value,
+                    hidden: document.getElementById('hidden').checked
+                });
+                event.target.reset();
+                showResponseModal('success', result.message);
+                await loadSaved();
+            } catch (error) {
+                showError(error);
+            }
+        });
+
+        loadSaved().catch(showError);
+    </script>
+    {% endif %}
+</body>
+</html>

@@ -60,7 +60,7 @@ nmcli connection add type wifi ifname "$AP_IFACE" con-name "$CON_NAME" autoconne
   ipv6.method disabled \
   connection.autoconnect-priority 100
 
-echo "==> Captive DNS: every name resolves to $AP_IP"
+echo "==> Captive DNS: sign-in checks resolve to $AP_IP, so phones open the web UI on joining"
 mkdir -p /etc/NetworkManager/dnsmasq-shared.d
 sed "s/192\.168\.4\.1/$AP_IP/g" "$HERE/captive-dnsmasq.conf" \
   > /etc/NetworkManager/dnsmasq-shared.d/epaper-captive.conf

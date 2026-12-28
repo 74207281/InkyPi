@@ -20,6 +20,7 @@ import logging
 import threading
 import argparse
 from utils.app_utils import generate_startup_image
+from utils.hotspot_access import get_hotspot_ip, restrict_to_hotspot
 from flask import Flask, request, send_from_directory
 from werkzeug.serving import is_running_from_reloader
 from config import Config
@@ -30,6 +31,7 @@ from blueprints.settings import settings_bp
 from blueprints.plugin import plugin_bp
 from blueprints.playlist import playlist_bp
 from blueprints.apikeys import apikeys_bp
+from blueprints.wifi import wifi_bp
 from jinja2 import ChoiceLoader, FileSystemLoader
 from plugins.plugin_registry import load_plugins
 from waitress import serve
@@ -80,6 +82,13 @@ app.register_blueprint(settings_bp)
 app.register_blueprint(plugin_bp)
 app.register_blueprint(playlist_bp)
 app.register_blueprint(apikeys_bp)
+app.register_blueprint(wifi_bp)
+
+# On the device, only hotspot clients may use the web UI, not the WiFi network wlan0 has joined
+AP_IP = None
+if not DEV_MODE:
+    AP_IP = get_hotspot_ip()
+    restrict_to_hotspot(app, AP_IP)
 
 # Register opener for HEIF/HEIC images
 register_heif_opener()
@@ -92,7 +101,7 @@ if __name__ == '__main__':
     # display default inkypi image on startup
     if device_config.get_config("startup") is True:
         logger.info("Startup flag is set, displaying startup image")
-        img = generate_startup_image(device_config.get_resolution())
+        img = generate_startup_image(device_config.get_resolution(), ip=AP_IP)
         display_manager.display_image(img)
         device_config.update_value("startup", False, write=True)
 
@@ -112,6 +121,6 @@ if __name__ == '__main__':
             except:
                 pass  # Ignore if we can't get the IP
 
-        serve(app, host="127.0.0.1", port=PORT, threads=1)
+        serve(app, host="127.0.0.1" if DEV_MODE else "0.0.0.0", port=PORT, threads=1)
     finally:
         refresh_task.stop()
