@@ -183,3 +183,29 @@ class TestTemplateParams:
     def test_api_unknown_action(self):
         with pytest.raises(ValueError):
             self.plugin.handle_api("nope", {})
+
+
+class TestNewTaipei:
+    ENTRY = {"source": "NewTaipei", "routeId": 1, "routeName": "639", "stopId": 10, "stopName": "甲",
+             "goBack": "0", "dest": "乙"}
+
+    @pytest.fixture
+    def feeds(self, monkeypatch):
+        def fetch(url, ttl):
+            if "ntpcbus" in url and "Estimate" in url:
+                return [{"RouteID": 1, "StopID": 10, "EstimateTime": "240"}], "2026/12/03 15:07:00"
+            return [{"RouteID": 1, "StopID": 10, "EstimateTime": "600"}], "2026/12/03 15:08:00"
+        monkeypatch.setattr("plugins.taipei_bus.taipei_bus._fetch_feed", fetch)
+
+    def test_cities_do_not_mix(self, feeds):
+        """The same ids in both feeds must stay apart."""
+        entries = [ENTRIES[0], self.ENTRY]
+        data = TaipeiBus({"id": "taipei_bus"}).handle_api("eta", {"entries": json.dumps(entries)})
+        assert [(r["source"], r["seconds"]) for r in data["rows"]] == [("台北", 600), ("新北", 240)]
+        assert data["updateTime"] == "2026/12/03 15:07:00"
+        assert data["error"] is None
+
+    def test_unknown_source(self):
+        assert bus_parser.parse_entries([dict(self.ENTRY, source="Mars")]) == []
+        with pytest.raises(ValueError):
+            TaipeiBus({"id": "taipei_bus"}).handle_api("routes", {"source": "Mars", "q": "1"})

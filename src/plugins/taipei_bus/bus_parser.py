@@ -1,6 +1,6 @@
-"""Pure helpers for the Taipei City bus (臺北市公車動態資訊) open data feeds.
+"""Pure helpers for the Taipei City and New Taipei City bus open data feeds (臺北市公車動態資訊).
 
-The Taipei City Government publishes keyless, gzip-compressed JSON snapshots:
+The Taipei City Government publishes, for each of the two cities, keyless, gzip-compressed JSON snapshots:
 
     GetEstimateTime.gz  live ETA per (route, stop), refreshed every ~20 s
     GetStop.gz          every stop of every route (name, direction, sequence, location)
@@ -19,10 +19,29 @@ import re
 
 from plugins.taipei_bus import tdx_parser
 
-FEED_BASE = "https://tcgbusfs.blob.core.windows.net/blobbus/"
-ESTIMATE_URL = FEED_BASE + "GetEstimateTime.gz"
-STOP_URL = FEED_BASE + "GetStop.gz"
-ROUTE_URL = FEED_BASE + "GetRoute.gz"
+FEED_BASE = "https://tcgbusfs.blob.core.windows.net/"
+# entry "source" -> (feed folder, label on the display). Taipei entries have no source.
+CITY_FEEDS = {
+    "": ("blobbus", "台北"),
+    "NewTaipei": ("ntpcbus", "新北"),
+}
+
+
+def feed_url(source, name):
+    return f"{FEED_BASE}{CITY_FEEDS[source][0]}/{name}.gz"
+
+
+def source_of(entry):
+    return entry.get("source") or ""
+
+
+def is_tdx(entry):
+    return source_of(entry) in tdx_parser.SOURCES
+
+
+def source_label(source):
+    return (CITY_FEEDS.get(source) or tdx_parser.SOURCES[source])[1]
+
 
 STATUS_TEXT = {
     -1: "尚未發車",
@@ -97,21 +116,23 @@ def build_rows(entries, estimates, sort_by_eta=True):
 
     entries: list of dicts saved by the settings page
         {routeId, routeName, stopId, stopName, goBack, dest}
-        plus "source" (a tdx_parser.SOURCES key) for buses that come from TDX
-    estimates: {(route_id, stop_id): seconds}, or {(source, pair): seconds} for TDX
+        plus "source" (a CITY_FEEDS or tdx_parser.SOURCES key) for buses outside Taipei City
+    estimates: {(route_id, stop_id): seconds} for Taipei, {(source, (route_id, stop_id)): seconds} for
+        New Taipei, {(source, tdx_parser.pair_of(entry)): seconds} for TDX
     """
     rows = []
     for e in entries:
-        source = e.get("source")
-        if source:
-            seconds = estimates.get((source, tdx_parser.pair_of(e)))
+        source = source_of(e)
+        if is_tdx(e):
+            key = tdx_parser.pair_of(e)
         else:
-            seconds = estimates.get((_int(e.get("routeId")), _int(e.get("stopId"))))
+            key = (_int(e.get("routeId")), _int(e.get("stopId")))
+        seconds = estimates.get((source, key) if source else key)
         text, state = format_eta(seconds)
         rows.append({
             "route": str(e.get("routeName") or "").strip() or "?",
             "stop": str(e.get("stopName") or "").strip(),
-            "source": tdx_parser.SOURCES[source][1] if source else "台北",
+            "source": source_label(source),
             "dest": str(e.get("dest") or "").strip(),
             "seconds": seconds,
             "eta": text,
@@ -137,8 +158,11 @@ def parse_entries(value):
 
 
 def _valid_entry(e):
-    if e.get("source"):
-        return (e["source"] in tdx_parser.SOURCES and tdx_parser.valid_uid(e.get("routeId"))
+    source = source_of(e)
+    if not isinstance(source, str) or (source not in CITY_FEEDS and source not in tdx_parser.SOURCES):
+        return False
+    if is_tdx(e):
+        return (tdx_parser.valid_uid(e.get("routeId"))
                 and tdx_parser.valid_uid(e.get("stopId")))
     return _int(e.get("routeId")) is not None and _int(e.get("stopId")) is not None
 

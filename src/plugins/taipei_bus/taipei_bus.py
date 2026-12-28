@@ -1,6 +1,6 @@
-"""Bus arrival board (公車到站時間): Taipei City, Keelung City and highway buses.
+"""Bus arrival board (公車到站時間): Taipei, New Taipei and Keelung city buses and highway buses.
 
-Data: Taipei City Government open data (no API key), see bus_parser.py; Keelung and highway
+Taipei and New Taipei: Taipei City Government open data (no API key), see bus_parser.py; Keelung and highway
 buses come from TDX (API key, limited monthly points), see tdx_bus.py.
 The settings page stores the watched (route, direction, stop) entries as a
 JSON string in the `entries` setting; it looks routes and stops up through
@@ -48,22 +48,28 @@ def _fetch_feed(url, ttl):
     return value
 
 
-def _catalog():
-    stops, _ = _fetch_feed(bus_parser.STOP_URL, CATALOG_TTL)
-    route_records, _ = _fetch_feed(bus_parser.ROUTE_URL, CATALOG_TTL)
+def _catalog(source=""):
+    if source not in bus_parser.CITY_FEEDS:
+        raise ValueError(f"Unknown bus source: {source}")
+    stops, _ = _fetch_feed(bus_parser.feed_url(source, "GetStop"), CATALOG_TTL)
+    route_records, _ = _fetch_feed(bus_parser.feed_url(source, "GetRoute"), CATALOG_TTL)
     return stops, bus_parser.build_route_index(route_records)
 
 
 def _load_estimates(entries, mode, start=TDX_START, end=TDX_END):
-    """-> (estimates for build_rows, Taipei update time, TDX data time, list of errors)"""
+    """-> (estimates for build_rows, city feed update time, TDX data time, list of errors)"""
     estimates, update_time, tdx_time, errors = {}, None, "", []
-    if any(not e.get("source") for e in entries):
+    for source in sorted({bus_parser.source_of(e) for e in entries if not bus_parser.is_tdx(e)}):
         try:
-            records, update_time = _fetch_feed(bus_parser.ESTIMATE_URL, ESTIMATE_TTL)
-            estimates.update(bus_parser.build_estimate_index(records))
+            records, feed_time = _fetch_feed(bus_parser.feed_url(source, "GetEstimateTime"), ESTIMATE_TTL)
         except RuntimeError as e:
             errors.append(e)
-    tdx_entries = [e for e in entries if e.get("source")]
+            continue
+        index = bus_parser.build_estimate_index(records)
+        estimates.update({(source, key): v for key, v in index.items()} if source else index)
+        # Report the older time when both cities are shown
+        update_time = min(filter(None, (update_time, feed_time)), default=None)
+    tdx_entries = [e for e in entries if bus_parser.is_tdx(e)]
     if tdx_entries:
         values, tdx_time, error = tdx_bus.estimates(tdx_entries, mode, start, end)
         estimates.update(values)
@@ -86,19 +92,20 @@ class TaipeiBus(BasePlugin):
     # Lookup API for the settings (control) page
     # ------------------------------------------------------------------
     def handle_api(self, action, args):
-        source = args.get("source")
-        if source and action == "routes":
+        source = args.get("source") or ""
+        uses_tdx = source in tdx_parser.SOURCES
+        if uses_tdx and action == "routes":
             return {"routes": bus_parser.search_routes(tdx_bus.routes(source), args.get("q", ""))}
-        if source and action == "route_stops":
+        if uses_tdx and action == "route_stops":
             return {"directions": tdx_bus.route_stops(source, args.get("routeId"))}
         if action == "routes":
-            _, routes = _catalog()
+            _, routes = _catalog(source)
             return {"routes": bus_parser.search_routes(routes, args.get("q", ""))}
         if action == "route_stops":
-            stops, routes = _catalog()
+            stops, routes = _catalog(source)
             return {"directions": bus_parser.route_stops(stops, routes, args.get("routeId"))}
         if action == "stops":
-            stops, routes = _catalog()
+            stops, routes = _catalog(source)
             return {"locations": bus_parser.search_stops(stops, routes, args.get("q", ""))}
         if action == "eta":
             entries = bus_parser.parse_entries(args.get("entries", "[]"))

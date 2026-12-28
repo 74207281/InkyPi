@@ -82,6 +82,7 @@
     <label for="tbSource" class="form-label">Bus type:</label>
     <select id="tbSource" class="form-input" style="margin-bottom:10px">
         <option value="">Taipei City bus</option>
+        <option value="NewTaipei">New Taipei City bus</option>
         <option value="Keelung">Keelung City bus</option>
         <option value="InterCity">Highway bus</option>
     </select>
@@ -114,7 +115,7 @@
     </div>
 
     <div id="tbStatus" class="tb-status"></div>
-    <div class="tb-hint">Data: Taipei City bus open data (臺北市公車動態資訊). No API key required.</div>
+    <div class="tb-hint">Taipei and New Taipei data: Taipei City bus open data (臺北市公車動態資訊). No API key required.</div>
     <div class="tb-hint">Keelung and highway buses use TDX and need TDX_CLIENT_ID and TDX_CLIENT_SECRET on the API Keys page.</div>
 </div>
 
@@ -128,7 +129,8 @@
     let selectedRoute = null;
 
     const $ = (id) => document.getElementById(id);
-    const SOURCE_LABELS = {Keelung: '基隆', InterCity: '公路'};
+    const SOURCE_LABELS = {NewTaipei: '新北', Keelung: '基隆', InterCity: '公路'};
+    const TDX_SOURCES = ['Keelung', 'InterCity'];
     const keyOf = (e) => `${e.source || ''}:${e.routeId}:${e.stopId}:${e.source ? e.goBack : ''}`;
 
     function el(tag, attrs = {}, children = []) {
@@ -164,7 +166,7 @@
 
     function renderList() {
         save();
-        $('tbTdxHours').style.display = entries.some(e => e.source) ? '' : 'none';
+        $('tbTdxHours').style.display = entries.some(e => TDX_SOURCES.includes(e.source)) ? '' : 'none';
         const list = $('tbList');
         list.innerHTML = '';
         if (!entries.length) {
@@ -300,12 +302,13 @@
     // ---------------- by stop ----------------
     async function searchStops() {
         const q = $('tbStopQuery').value.trim();
+        const source = $('tbSource').value;
         const box = $('tbStopResults');
         box.innerHTML = '';
         if (!q) return;
         setStatus('Searching...');
         try {
-            const data = await api('stops', {q});
+            const data = await api('stops', {q, source});
             setStatus(data.locations.length ? '' : 'No matching stops found.');
             data.locations.forEach(loc => {
                 const routeBox = el('div', {class: 'tb-location-routes'});
@@ -320,7 +323,7 @@
                     onclick: () => {
                         let added = 0;
                         routeBox.querySelectorAll('input').forEach((cb, i) => {
-                            if (cb.checked && addEntry(loc.routes[i])) { added++; cb.checked = false; }
+                            if (cb.checked && addEntry(source ? {...loc.routes[i], source} : loc.routes[i])) { added++; cb.checked = false; }
                         });
                         if (added) { setStatus(`Added ${added} bus(es).`); refreshEta(); }
                     }});
@@ -357,8 +360,9 @@
         $('tbSource').addEventListener('change', () => {
             // Searching TDX by stop would mean downloading every stop, so only routes are offered
             document.querySelector('.tb-tab[data-tab="route"]').click();
-            $('tbTabs').style.display = $('tbSource').value ? 'none' : '';
+            $('tbTabs').style.display = TDX_SOURCES.includes($('tbSource').value) ? 'none' : '';
             $('tbRouteResults').innerHTML = '';
+            $('tbStopResults').innerHTML = '';
             $('tbRoutePicker').style.display = 'none';
         });
 

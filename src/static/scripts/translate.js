@@ -134,6 +134,8 @@
         "Add at least one bus route and stop.": "請至少新增一個公車路線與站牌。",
         "Bus type:": "公車類型：",
         "Taipei City bus": "臺北市公車",
+        "Taipei and New Taipei data: Taipei City bus open data (臺北市公車動態資訊). No API key required.": "臺北市與新北市資料來源：臺北市公車動態資訊，不需 API 金鑰。",
+        "New Taipei City bus": "新北市公車",
         "Keelung City bus": "基隆市公車",
         "Highway bus": "公路客運",
         "Keelung and highway bus updates": "基隆與公路客運更新時段",
