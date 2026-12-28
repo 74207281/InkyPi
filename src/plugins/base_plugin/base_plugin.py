@@ -74,6 +74,9 @@ class BasePlugin:
             plugin_dir = os.path.join(plugin_dir, path)
         return plugin_dir
 
+    def validate_settings(self, settings):
+        """Raise ValueError with a user-facing message to refuse saving settings to a playlist."""
+
     def generate_settings_template(self):
         template_params = {"settings_template": "base_plugin/settings.html"}
 

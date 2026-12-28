@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 import os
 import logging
+from plugins.plugin_registry import get_plugin_instance
 from utils.app_utils import resolve_path, handle_request_files, parse_form
 
 
@@ -50,6 +51,13 @@ def add_plugin():
             if not refresh_settings.get('refreshTime'):
                 return jsonify({"error": "Refresh time is required"}), 400
             refresh_config = {"scheduled": refresh_time}
+
+        plugin_config = device_config.get_plugin(plugin_id)
+        if plugin_config:
+            try:
+                get_plugin_instance(plugin_config).validate_settings(plugin_settings)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
 
         plugin_settings.update(handle_request_files(request.files))
         plugin_dict = {

@@ -217,6 +217,12 @@ def update_plugin_instance(instance_name):
         plugin_settings.update(handle_request_files(request.files, request.form))
 
         if plugin_settings:  # Only update if there are actual plugin settings
+            plugin_config = device_config.get_plugin(plugin_id)
+            if plugin_config:
+                try:
+                    get_plugin_instance(plugin_config).validate_settings(plugin_settings)
+                except ValueError as e:
+                    return jsonify({"error": str(e)}), 400
             plugin_instance.settings = plugin_settings
 
         device_config.write_config()

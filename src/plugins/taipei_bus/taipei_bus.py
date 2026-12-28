@@ -1,6 +1,7 @@
-"""Taipei bus arrival board (臺北市公車到站時間).
+"""Bus arrival board (公車到站時間): Taipei City, Keelung City and highway buses.
 
-Data: Taipei City Government open data (no API key), see bus_parser.py.
+Data: Taipei City Government open data (no API key), see bus_parser.py; Keelung and highway
+buses come from TDX (API key, limited monthly points), see tdx_bus.py.
 The settings page stores the watched (route, direction, stop) entries as a
 JSON string in the `entries` setting; it looks routes and stops up through
 `handle_api`, served by blueprints/plugin.py at /plugin/taipei_bus/api/<action>.
@@ -13,7 +14,7 @@ from datetime import datetime
 import pytz
 
 from plugins.base_plugin.base_plugin import BasePlugin
-from plugins.taipei_bus import bus_parser
+from plugins.taipei_bus import bus_parser, tdx_bus, tdx_parser
 from utils.http_client import get_http_session
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,8 @@ ESTIMATE_TTL = 20            # seconds; the feed itself updates about every 20 s
 CATALOG_TTL = 12 * 3600      # stops / routes change rarely
 REQUEST_TIMEOUT = 20
 MAX_ROWS = 12
+TDX_START, TDX_END = 6 * 60, 23 * 60     # default hours for TDX updates, minutes after midnight
+NO_ENTRIES = "Add at least one bus route and stop."
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -51,7 +54,29 @@ def _catalog():
     return stops, bus_parser.build_route_index(route_records)
 
 
+def _load_estimates(entries, mode, start=TDX_START, end=TDX_END):
+    """-> (estimates for build_rows, Taipei update time, TDX data time, list of errors)"""
+    estimates, update_time, tdx_time, errors = {}, None, "", []
+    if any(not e.get("source") for e in entries):
+        try:
+            records, update_time = _fetch_feed(bus_parser.ESTIMATE_URL, ESTIMATE_TTL)
+            estimates.update(bus_parser.build_estimate_index(records))
+        except RuntimeError as e:
+            errors.append(e)
+    tdx_entries = [e for e in entries if e.get("source")]
+    if tdx_entries:
+        values, tdx_time, error = tdx_bus.estimates(tdx_entries, mode, start, end)
+        estimates.update(values)
+        if error:
+            errors.append(error)
+    return estimates, update_time, tdx_time, errors
+
+
 class TaipeiBus(BasePlugin):
+    def validate_settings(self, settings):
+        if not bus_parser.parse_entries(settings.get("entries")):
+            raise ValueError(NO_ENTRIES)
+
     def generate_settings_template(self):
         template_params = super().generate_settings_template()
         template_params['style_settings'] = True
@@ -61,6 +86,11 @@ class TaipeiBus(BasePlugin):
     # Lookup API for the settings (control) page
     # ------------------------------------------------------------------
     def handle_api(self, action, args):
+        source = args.get("source")
+        if source and action == "routes":
+            return {"routes": bus_parser.search_routes(tdx_bus.routes(source), args.get("q", ""))}
+        if source and action == "route_stops":
+            return {"directions": tdx_bus.route_stops(source, args.get("routeId"))}
         if action == "routes":
             _, routes = _catalog()
             return {"routes": bus_parser.search_routes(routes, args.get("q", ""))}
@@ -72,9 +102,11 @@ class TaipeiBus(BasePlugin):
             return {"locations": bus_parser.search_stops(stops, routes, args.get("q", ""))}
         if action == "eta":
             entries = bus_parser.parse_entries(args.get("entries", "[]"))
-            records, update_time = _fetch_feed(bus_parser.ESTIMATE_URL, ESTIMATE_TTL)
-            rows = bus_parser.build_rows(entries, bus_parser.build_estimate_index(records), sort_by_eta=False)
-            return {"rows": rows, "updateTime": update_time}
+            estimates, update_time, tdx_time, errors = _load_estimates(
+                entries, "force" if args.get("live") == "1" else "cached")
+            rows = bus_parser.build_rows(entries, estimates, sort_by_eta=False)
+            return {"rows": rows, "updateTime": update_time, "tdxTime": tdx_time,
+                    "error": str(errors[0]) if errors else None}
         raise ValueError(f"Unknown action: {action}")
 
     # ------------------------------------------------------------------
@@ -83,18 +115,24 @@ class TaipeiBus(BasePlugin):
     def generate_image(self, settings, device_config):
         entries = bus_parser.parse_entries(settings.get("entries"))
         if not entries:
-            raise RuntimeError("Add at least one bus route and stop.")
+            raise RuntimeError(NO_ENTRIES)
 
-        records, update_time = _fetch_feed(bus_parser.ESTIMATE_URL, ESTIMATE_TTL)
+        estimates, update_time, tdx_time, errors = _load_estimates(
+            entries, "paced",
+            tdx_parser.parse_time(settings.get("tdxStart"), TDX_START),
+            tdx_parser.parse_time(settings.get("tdxEnd"), TDX_END))
+        # One failing source shows "--"; with nothing at all to show, report why
+        if errors and not update_time and not tdx_time:
+            raise errors[0]
         template_params = self.build_template_params(
-            settings, entries, bus_parser.build_estimate_index(records), update_time, device_config)
+            settings, entries, estimates, update_time, device_config, tdx_time)
 
         dimensions = device_config.get_resolution()
         if device_config.get_config("orientation") == "vertical":
             dimensions = dimensions[::-1]
         return self.render_image(dimensions, "taipei_bus.html", "taipei_bus.css", template_params)
 
-    def build_template_params(self, settings, entries, estimates, update_time, device_config):
+    def build_template_params(self, settings, entries, estimates, update_time, device_config, tdx_time=""):
         """Template parameters without network access (unit tested)."""
         sort_by_eta = settings.get("sortBy", "eta") != "list"
         rows = bus_parser.build_rows(entries, estimates, sort_by_eta=sort_by_eta)[:MAX_ROWS]
@@ -110,8 +148,11 @@ class TaipeiBus(BasePlugin):
             tz = pytz.timezone(device_config.get_config("timezone", default="Asia/Taipei") or "Asia/Taipei")
             updated = datetime.now(tz).strftime("%H:%M")
 
+        sources = {r["source"] for r in rows}
         return {
             "title": title,
+            "show_source": len(sources) > 1,
+            "tdx_time": tdx_time,
             "rows": rows,
             "row_count": max(len(rows), 1),
             "show_stop": not single_stop,

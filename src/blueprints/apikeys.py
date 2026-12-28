@@ -4,6 +4,8 @@ import os
 import re
 import logging
 
+from utils.tdx_client import get_tdx_client, is_configured as tdx_is_configured
+
 logger = logging.getLogger(__name__)
 apikeys_bp = Blueprint("apikeys", __name__)
 
@@ -66,7 +68,8 @@ def apikeys_page():
     return render_template(
         'apikeys.html',
         entries=template_entries,
-        env_exists=os.path.exists(env_path)
+        env_exists=os.path.exists(env_path),
+        tdx_usage=get_tdx_client().usage_summary() if tdx_is_configured() else None
     )
 
 

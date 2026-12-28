@@ -17,6 +17,8 @@ import gzip
 import json
 import re
 
+from plugins.taipei_bus import tdx_parser
+
 FEED_BASE = "https://tcgbusfs.blob.core.windows.net/blobbus/"
 ESTIMATE_URL = FEED_BASE + "GetEstimateTime.gz"
 STOP_URL = FEED_BASE + "GetStop.gz"
@@ -95,16 +97,21 @@ def build_rows(entries, estimates, sort_by_eta=True):
 
     entries: list of dicts saved by the settings page
         {routeId, routeName, stopId, stopName, goBack, dest}
-    estimates: {(route_id, stop_id): seconds}
+        plus "source" (a tdx_parser.SOURCES key) for buses that come from TDX
+    estimates: {(route_id, stop_id): seconds}, or {(source, pair): seconds} for TDX
     """
     rows = []
     for e in entries:
-        route_id, stop_id = _int(e.get("routeId")), _int(e.get("stopId"))
-        seconds = estimates.get((route_id, stop_id))
+        source = e.get("source")
+        if source:
+            seconds = estimates.get((source, tdx_parser.pair_of(e)))
+        else:
+            seconds = estimates.get((_int(e.get("routeId")), _int(e.get("stopId"))))
         text, state = format_eta(seconds)
         rows.append({
             "route": str(e.get("routeName") or "").strip() or "?",
             "stop": str(e.get("stopName") or "").strip(),
+            "source": tdx_parser.SOURCES[source][1] if source else "台北",
             "dest": str(e.get("dest") or "").strip(),
             "seconds": seconds,
             "eta": text,
@@ -126,8 +133,14 @@ def parse_entries(value):
             return []
     if not isinstance(data, list):
         return []
-    return [e for e in data if isinstance(e, dict) and _int(e.get("routeId")) is not None
-            and _int(e.get("stopId")) is not None]
+    return [e for e in data if isinstance(e, dict) and _valid_entry(e)]
+
+
+def _valid_entry(e):
+    if e.get("source"):
+        return (e["source"] in tdx_parser.SOURCES and tdx_parser.valid_uid(e.get("routeId"))
+                and tdx_parser.valid_uid(e.get("stopId")))
+    return _int(e.get("routeId")) is not None and _int(e.get("stopId")) is not None
 
 
 def format_update_time(value):
